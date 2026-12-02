@@ -122,7 +122,7 @@ function confirmedFunding(plan: Plan, catalog: Map<number, Envelope>) {
   return { date, amounts };
 }
 
-export function budgetPlanTracking(plan: Plan) {
+export function budgetPlanTracking(plan: Plan, cutoff?: string) {
   const month = plan.document.month;
   const [year, number] = month.split('-').map(Number);
   const from = `${month}-01`;
@@ -142,7 +142,7 @@ export function budgetPlanTracking(plan: Plan) {
     GROUP BY tl.envelope_id
   `,
     )
-    .all(plan.userId, from, to) as Array<{ envelopeId: number; debits: string }>;
+    .all(plan.userId, from, cutoff ?? to) as Array<{ envelopeId: number; debits: string }>;
   const ids = new Set([
     ...plan.document.lines.flatMap((line) =>
       line.targetEnvelopeId === null ? [] : [line.targetEnvelopeId],

@@ -124,6 +124,11 @@ router.get('/:id/tracking', validate(planIdentitySchema), (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(service.tracking(params.id, query.userId));
 });
+router.get('/:id/close-review', validate(planIdentitySchema), (req, res) => {
+  const { params, query } = planIdentitySchema.parse({ params: req.params, query: req.query });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(service.closeReview(params.id, query.userId));
+});
 router.post('/:id/month-start/transfer', validate(monthStartTransfer), (req, res) => {
   const { params, body } = monthStartTransfer.parse({ params: req.params, body: req.body });
   res.json(

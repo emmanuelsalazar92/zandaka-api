@@ -101,6 +101,74 @@ const counts = () => ({
   transactions: (db.prepare('SELECT COUNT(*) n FROM transactions').get() as { n: number }).n,
   receipts: (db.prepare('SELECT COUNT(*) n FROM transfer_request').get() as { n: number }).n,
 });
+
+test('monthly close uses the historical cutoff and preserves unavailable reconciliation evidence', async () => {
+  const saved = await save({ ...document(), month: '2025-01', incomeMonth: '2024-12' });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const add = (date: string, account: number, envelope: number, amount: number) => {
+    const transaction = db
+      .prepare(
+        "INSERT INTO transactions(user_id,date,description,type) VALUES(?,?,'Synthetic cutoff funds','INCOME')",
+      )
+      .run(userId, date).lastInsertRowid;
+    db.prepare(
+      'INSERT INTO transaction_line(transaction_id,account_id,envelope_id,amount) VALUES(?,?,?,?)',
+    ).run(transaction, account, envelope, amount);
+  };
+  add('2025-01-31', account1, source1, 40);
+  add('2025-02-01', account1, source1, 35);
+  add('2025-01-31', account2, source2, 0);
+  add('2025-01-31', usdAccount, usdSource, 12);
+  const reconciliation = db.prepare(
+    `INSERT INTO reconciliation
+      (account_id,date,real_balance,calculated_balance,difference,status,is_active)
+     VALUES (?,?,?,?,0,?,?)`,
+  );
+  reconciliation.run(account1, '2025-01-31', 40, 40, 'BALANCED', 0);
+  const open = Number(reconciliation.run(account2, '2024-12-31', 0, 0, 'OPEN', 1).lastInsertRowid);
+  const beforeLedger = snapshot(),
+    beforeCounts = counts();
+  const url = `/api/budget-plans/${saved.id}/close-review?userId=${userId}`;
+  const result = await request('GET', url);
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  assert.equal(result.body.cutoff, '2025-01-31');
+  assert.equal(result.body.state, 'past');
+  assert.deepEqual(result.body.balances.totals, [
+    { currency: 'CRC', amount: '40' },
+    { currency: 'USD', amount: '12' },
+  ]);
+  assert.equal(
+    result.body.balances.envelopes.find((row: { envelopeId: number }) => row.envelopeId === source1)
+      ?.amount,
+    '40',
+  );
+  const reconciliations = new Map<number, { status: string; reconciliationId: number | null }>(
+    result.body.reconciliations.map((row: { id: number }) => [row.id, row]),
+  );
+  assert.equal(reconciliations.get(account1)?.status, 'balanced');
+  assert.equal(reconciliations.get(usdAccount)?.status, 'missing');
+  assert.equal(reconciliations.get(account2)?.status, 'open');
+  assert.equal(reconciliations.get(account2)?.reconciliationId, open);
+  assert.ok(
+    result.body.differences.rows.some((row: { kind: string }) => row.kind === 'unassigned'),
+  );
+  const denied = await request(
+    'GET',
+    `/api/budget-plans/${saved.id}/close-review?userId=${foreignUserId}`,
+  );
+  assert.equal(denied.status, 404);
+  db.exec('ALTER TABLE reconciliation RENAME TO reconciliation_unavailable');
+  try {
+    const partial = await request('GET', url);
+    assert.equal(partial.status, 200);
+    assert.equal(partial.body.reconciliations, null);
+    assert.deepEqual(partial.body.balances, result.body.balances);
+  } finally {
+    db.exec('ALTER TABLE reconciliation_unavailable RENAME TO reconciliation');
+  }
+  assert.equal(snapshot(), beforeLedger);
+  assert.deepEqual(counts(), beforeCounts);
+});
 async function save(doc = document(), id = randomUUID(), expectedRevision = 0) {
   return {
     id,

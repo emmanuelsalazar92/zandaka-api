@@ -7,6 +7,7 @@ import { BudgetPlanDocument, calculateBudgetPlan } from '../utils/budget-plan';
 import { assertMoney, decimal, decimalNumber } from '../utils/money';
 import { TransferService } from './transfer.service';
 import { budgetPlanTracking } from './budget-plan-tracking';
+import { budgetPlanClose } from './budget-plan-close';
 
 type Row = {
   id: string;
@@ -107,6 +108,9 @@ export class BudgetPlanService {
   }
   tracking(id: string, userId: number) {
     return db.transaction(() => budgetPlanTracking(this.get(id, userId)))();
+  }
+  closeReview(id: string, userId: number) {
+    return db.transaction(() => budgetPlanClose(this.get(id, userId), accountingDate()))();
   }
   previousAssignments(id: string, userId: number) {
     const current = this.owned(id, userId),
