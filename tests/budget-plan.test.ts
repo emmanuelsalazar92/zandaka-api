@@ -10,6 +10,7 @@ import { createSyntheticDb } from './helpers/synthetic-db';
 import { installBudgetPlans } from '../src/db/budget-plan';
 import { installBudgetMonthStart } from '../src/db/budget-month-start';
 import { installBudgetSubscriptions } from '../src/db/budget-subscriptions';
+import { installBudgetIncomeReserve } from '../src/db/budget-income-reserve';
 import { installTransferIdempotency } from '../src/db/transfer-idempotency';
 import { calculateBudgetPlan, type BudgetPlanDocument } from '../src/utils/budget-plan';
 
@@ -134,6 +135,13 @@ after(async () => {
     if (fs.existsSync(file + suffix)) fs.unlinkSync(file + suffix);
 });
 beforeEach(() => {
+  if (
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='subscription_definition'")
+      .get()
+  ) {
+    db.exec('DELETE FROM subscription_definition');
+  }
   db.exec(
     'DROP TRIGGER IF EXISTS fail_plan_receipt; DELETE FROM budget_plan; DELETE FROM transfer_request; DELETE FROM transaction_line; DELETE FROM transactions; DELETE FROM budget_line; DELETE FROM budget; DELETE FROM reconciliation; DELETE FROM account_envelope; DELETE FROM category; DELETE FROM account; DELETE FROM institution; DELETE FROM user;',
   );
@@ -840,4 +848,99 @@ test('subscriptions copy current prices and reconcile only the selected, compati
   assert.equal((await save(doc, saved.id, 1)).status, 200);
   assert.equal((await read()).body.occurrences[0].receipt.current, false);
   assert.equal((await link(doc.lines[0].id, crc, 2)).body.occurrences[0].receipt.current, true);
+});
+
+test('income reserve follows a split December credit and validates capacity, transfers and corrections', async () => {
+  const mayDoc = { ...document(), incomeMonth: '2025-12', month: '2026-05' };
+  const may = await save(mayDoc);
+  const june = await save({ ...mayDoc, month: '2026-06' });
+  const july = await save({ ...mayDoc, month: '2026-07' });
+  const pathOf = (id: string) => `/api/budget-plans/${id}/income-reserve`;
+  assert.equal((await request('GET', `${pathOf(may.id)}?userId=${userId}`)).status, 503);
+  installBudgetIncomeReserve(db);
+  installBudgetIncomeReserve(db);
+  const usdSecond = Number(
+    db
+      .prepare(
+        `INSERT INTO account(user_id,institution_id,name,currency,is_active,allow_overdraft)
+    SELECT user_id,institution_id,'Grupo Mutual USD','USD',1,0 FROM account WHERE id=?`,
+      )
+      .run(usdAccount).lastInsertRowid,
+  );
+  const secondEnvelope = Number(
+    db
+      .prepare(
+        `INSERT INTO account_envelope(account_id,category_id,is_active)
+    SELECT ?,category_id,1 FROM account_envelope WHERE id=?`,
+      )
+      .run(usdSecond, usdSource).lastInsertRowid,
+  );
+  const transactions = db.prepare(
+    'INSERT INTO transactions(user_id,date,description,type) VALUES(?,?,?,?)',
+  );
+  const lines = db.prepare(
+    'INSERT INTO transaction_line(transaction_id,account_id,envelope_id,amount) VALUES(?,?,?,?)',
+  );
+  const movement = (date: string, type: string) =>
+    Number(transactions.run(userId, date, 'Synthetic reserve evidence', type).lastInsertRowid);
+  const ref = (transactionId: number, account: number, envelope: number, amount: number) => ({
+    transactionId,
+    lineId: Number(lines.run(transactionId, account, envelope, amount).lastInsertRowid),
+  });
+  const origin = ref(movement('2025-12-15', 'INCOME'), usdAccount, usdSource, 1000);
+  const otherOrigin = ref(movement('2025-12-30', 'INCOME'), usdAccount, usdSource, 20);
+  const transferId = movement('2026-04-28', 'TRANSFER');
+  const trace = [
+    {
+      kind: 'transfer',
+      debit: ref(transferId, usdAccount, usdSource, -700),
+      credit: ref(transferId, usdSecond, secondEnvelope, 700),
+      amount: '700',
+    },
+    {
+      kind: 'fx',
+      debit: ref(movement('2026-05-01', 'EXPENSE'), usdSecond, secondEnvelope, -500),
+      credit: ref(movement('2026-05-01', 'INCOME'), account1, source1, 225000),
+      amount: '500',
+    },
+  ];
+  const ledger = snapshot();
+  const annotate = (id: string, revision: number, annotations: unknown[]) =>
+    request('PUT', pathOf(id), { userId, revision, planRevision: 1, annotations });
+  const read = (id: string) => request('GET', `${pathOf(id)}?userId=${userId}`);
+  const mayEntry = { origin, amount: '700', locationUnverified: false, events: trace };
+  const juneEntry = { origin, amount: '300', locationUnverified: true, events: [] };
+  const concurrent = await Promise.all([
+    annotate(may.id, 0, [
+      mayEntry,
+      { origin: otherOrigin, amount: '20', locationUnverified: false, events: [] },
+    ]),
+    annotate(june.id, 0, [juneEntry]),
+  ]);
+  assert.deepEqual(
+    concurrent.map((result) => result.status),
+    [200, 200],
+    JSON.stringify(concurrent),
+  );
+  const mayTrace = (await read(may.id)).body.traces[0];
+  assert.equal(mayTrace.converted, '500');
+  assert.equal(mayTrace.remaining, '200');
+  assert.equal(mayTrace.free, '0');
+  assert.deepEqual(mayTrace.locations, [
+    { accountId: usdSecond, accountName: 'Grupo Mutual USD', amount: '200' },
+  ]);
+  assert.equal((await read(june.id)).body.traces[0].remaining, '300');
+  assert.equal((await read(june.id)).body.traces[0].locations, null);
+  assert.equal((await annotate(july.id, 0, [{ ...juneEntry, amount: '0.01' }])).status, 400);
+  assert.equal((await annotate(june.id, 1, [{ ...juneEntry, events: [trace[0]] }])).status, 400);
+  assert.equal(
+    (await annotate(may.id, 1, [{ ...mayEntry, events: [trace[1], trace[0]] }])).status,
+    400,
+  );
+  assert.equal((await annotate(june.id, 1, [{ ...juneEntry, amount: '250' }])).status, 200);
+  assert.equal((await annotate(june.id, 1, [{ ...juneEntry, amount: '250' }])).body.revision, 2);
+  assert.equal((await annotate(june.id, 1, [{ ...juneEntry, amount: '249' }])).status, 409);
+  assert.equal((await read(may.id)).body.traces[0].free, '50');
+  assert.equal((await request('GET', `${pathOf(may.id)}?userId=${foreignUserId}`)).status, 404);
+  assert.equal(snapshot(), ledger);
 });

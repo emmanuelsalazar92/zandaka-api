@@ -136,3 +136,9 @@ Comprobar `GET /api/budget-plans/:id/month-start` con un plan del entorno antes 
 Identificar el volumen de testing, verificar un respaldo consistente de SQLite y ejecutar con la nueva imagen API `node dist/scripts/enable-budget-subscriptions.js --db <ruta-real-existente-dentro-del-contenedor>`. Sustituir el marcador por la ruta verificada. El script instala y valida ambas tablas en una transacción y verifica sus referencias. La preparación agrega almacenamiento y conserva las líneas, saldos, snapshots y planes históricos. Usar la base real de testing identificada en la entrega. La copia de auditoría de producción queda fuera del procedimiento.
 
 Verificar integridad y los GET del catálogo y de un plan antes de dar por completo el bloque. Las escrituras de prueba usan datos sintéticos. Registrar quién ejecutó la preparación y su resultado. Al revertir imágenes, conservar las dos tablas auxiliares y sus datos.
+
+## ZA-123 · Preparar el rastreo de reservas
+
+**Preparación pendiente en testing.** ZA-123 añade la tabla auxiliar `budget_income_reserve`. El perfil SSH existente no la instala. Confirmar el montaje y crear y verificar un respaldo consistente. Usar la nueva imagen API para ejecutar `node dist/scripts/enable-budget-income-reserve.js --db <ruta-interna-verificada>` sobre el archivo persistente de testing. Sustituir el marcador por la ruta verificada. El instalador es transaccional y comprueba esquema y claves foráneas.
+
+Después de promover el par, verificar el GET `/api/budget-plans/:id/income-reserve` y la pantalla **Reserva de ingresos** con un plan del entorno. Usar datos sintéticos para probar escrituras. Al revertir imágenes, conservar la tabla, el libro y el historial.

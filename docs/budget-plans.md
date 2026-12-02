@@ -26,6 +26,14 @@ El catálogo por usuario se consulta en `GET /api/budget-plans/subscriptions`. `
 
 Antes de promover la API, preparar explícitamente el catálogo y los vínculos en testing. Ver [guía de despliegue](deploy-testing.md#za-122--preparar-el-catálogo-y-los-vínculos-de-suscripciones).
 
+## Reserva de ingresos · ZA-123
+
+`GET /api/budget-plans/:id/income-reserve?userId=…` devuelve la reserva rastreada. `PUT` guarda un conjunto de anotaciones con `userId`, `planRevision`, `revision` y `annotations`. Cada anotación selecciona una línea de ingreso USD del mes de cobro y especifica cuánto se reserva para el mes del plan. Se permiten varias quincenas por mes y repartir una línea de ingreso entre planes. El servidor valida la capacidad de crédito de forma transaccional, incluso entre planes guardados en paralelo.
+
+Cada traslado identifica las dos líneas del movimiento USD a USD. Cada conversión identifica el débito USD y el crédito CRC registrados. El monto atribuido al paso puede ser parcial y se limita por el débito y la reserva rastreada en la cuenta de origen. Cada tramo se vincula a una sola anotación para evitar reutilización ambigua. El libre para reservar es el crédito de origen menos sus asignaciones, incluidas las partes ya convertidas. Los importes rastreados son anotaciones independientes de los saldos bancarios. Cambiar o quitar una anotación conserva los movimientos.
+
+El bloque requiere preparar `budget_income_reserve` en testing. [Guía de despliegue](deploy-testing.md#za-123--preparar-el-rastreo-de-reservas)
+
 ## Modelo y compatibilidad
 
 Un documento `version: 1` identifica mes presupuestado, mes de cobro, cuentas USD de referencia, modo de ingreso, cotización bancaria, líneas y sobres de fondos por cuenta. Los importes de entrada y resultados de planificación son cadenas decimales. El ingreso base es USD; los pagos pueden ser USD o CRC. No se deduce de nuevo un salario ya neto.

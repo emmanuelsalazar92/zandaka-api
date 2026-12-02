@@ -1,6 +1,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { validate } from '../middlewares/validator.middleware';
 import { BudgetMonthStartService } from '../services/budget-month-start.service';
+import { BudgetIncomeReserveService } from '../services/budget-income-reserve.service';
 import { BudgetPlanService } from '../services/budget-plan.service';
 import { BudgetSubscriptionsService } from '../services/budget-subscriptions.service';
 import {
@@ -12,6 +13,7 @@ import {
   savePlanSchema,
 } from '../validators/budget-plan.validator';
 import { createTransferSchema } from '../validators/transfer.validator';
+import { saveIncomeReserveSchema } from '../validators/budget-income-reserve.validator';
 import {
   linkSubscriptionChargeSchema,
   saveSubscriptionDefinitionSchema,
@@ -22,6 +24,7 @@ const router = Router(),
   service = new BudgetPlanService();
 const monthStart = new BudgetMonthStartService();
 const subscriptions = new BudgetSubscriptionsService();
+const incomeReserve = new BudgetIncomeReserveService();
 const monthStartTransfer = linkMonthStartSchema.extend({
   body: linkMonthStartSchema.shape.body.omit({ movementIds: true }).extend({
     transfer: createTransferSchema.shape.body.omit({ userId: true }),
@@ -71,6 +74,17 @@ router.put('/:id/subscriptions/:lineId', validate(linkSubscriptionChargeSchema),
 router.get('/:id', validate(planIdentitySchema), (req, res) => {
   const { params, query } = planIdentitySchema.parse({ params: req.params, query: req.query });
   res.json(service.get(params.id, query.userId));
+});
+router.get('/:id/income-reserve', validate(planIdentitySchema), (req, res) => {
+  const { params, query } = planIdentitySchema.parse({ params: req.params, query: req.query });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(incomeReserve.get(params.id, query.userId));
+});
+router.put('/:id/income-reserve', validate(saveIncomeReserveSchema), (req, res) => {
+  const { params, body } = saveIncomeReserveSchema.parse({ params: req.params, body: req.body });
+  res.json(
+    incomeReserve.save(params.id, body.userId, body.planRevision, body.revision, body.annotations),
+  );
 });
 router.put('/:id', validate(savePlanSchema), (req, res) => {
   const { params, body } = savePlanSchema.parse({ params: req.params, body: req.body });
