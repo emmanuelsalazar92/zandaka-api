@@ -8,11 +8,36 @@ export interface ExchangeRateApiResponse {
   fecha: string;
 }
 
+async function readRatePayload(response: Response): Promise<Partial<ExchangeRateApiResponse>> {
+  if (!response.body) throw new Error('Empty rate payload');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let json = '';
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > 16_384) throw new Error('Rate payload too large');
+      json += decoder.decode(chunk.value, { stream: true });
+    }
+    return JSON.parse(json + decoder.decode());
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
 export class ExchangeRateService {
   private repo = new ExchangeRateRepository();
   private userRepo = new UserRepository();
 
-  async getByDate(day: number, month: number, year: number): Promise<ExchangeRateApiResponse> {
+  async getByDate(
+    day: number,
+    month: number,
+    year: number,
+    signal = AbortSignal.timeout(10000),
+  ): Promise<ExchangeRateApiResponse> {
     if (!this.isValidDate(day, month, year)) {
       throw {
         code: 'VALIDATION_ERROR',
@@ -21,14 +46,13 @@ export class ExchangeRateService {
       };
     }
 
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
     const url = `https://tipodecambio.paginasweb.cr/api/${this.pad(day)}/${this.pad(month)}/${year}`;
 
     try {
-      const response = await fetch(url, { signal: controller.signal });
+      const response = await fetch(url, { signal });
 
       if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
         throw {
           code: 'INTERNAL_ERROR',
           message: 'Failed to retrieve exchange rate from external service',
@@ -36,9 +60,10 @@ export class ExchangeRateService {
         };
       }
 
-      const data = (await response.json()) as Partial<ExchangeRateApiResponse>;
+      const data = await readRatePayload(response);
 
       if (
+        !data ||
         typeof data.compra !== 'number' ||
         typeof data.venta !== 'number' ||
         typeof data.fecha !== 'string'
@@ -60,7 +85,7 @@ export class ExchangeRateService {
         throw error;
       }
 
-      if (error?.name === 'AbortError') {
+      if (signal.aborted || error?.name === 'AbortError') {
         throw {
           code: 'INTERNAL_ERROR',
           message: 'External exchange rate service timed out',
@@ -73,8 +98,6 @@ export class ExchangeRateService {
         message: 'Unable to retrieve exchange rate',
         details: [{ source: 'tipodecambio.paginasweb.cr', reason: error?.message ?? 'unknown' }],
       };
-    } finally {
-      clearTimeout(timeout);
     }
   }
 

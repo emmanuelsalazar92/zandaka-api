@@ -142,3 +142,7 @@ Verificar integridad y los GET del catálogo y de un plan antes de dar por compl
 **Preparación pendiente en testing.** ZA-123 añade la tabla auxiliar `budget_income_reserve`. El perfil SSH existente no la instala. Confirmar el montaje y crear y verificar un respaldo consistente. Usar la nueva imagen API para ejecutar `node dist/scripts/enable-budget-income-reserve.js --db <ruta-interna-verificada>` sobre el archivo persistente de testing. Sustituir el marcador por la ruta verificada. El instalador es transaccional y comprueba esquema y claves foráneas.
 
 Después de promover el par, verificar el GET `/api/budget-plans/:id/income-reserve` y la pantalla **Reserva de ingresos** con un plan del entorno. Usar datos sintéticos para probar escrituras. Al revertir imágenes, conservar la tabla, el libro y el historial.
+
+## ZA-125 · Diagnóstico operativo
+
+El diagnóstico de solo lectura usa el esquema existente. Mantener la ruta detallada desactivada hasta verificar que la API directa y el proxy tienen acceso restringido a operadores. Bajo esa condición se puede habilitar `ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK=true` en la API. Los healthchecks vigentes siguen usando `/health`. Consultar el [contrato y la verificación operativa](diagnostic-health.md).

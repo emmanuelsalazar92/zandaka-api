@@ -173,6 +173,16 @@ type SnapshotRowInsert = {
 };
 
 export class ReportRepository {
+  sampleArchiveHeader() {
+    // One row in primary-key order, with the same monetary hydration as the listing.
+    return moneyStatement(`
+      SELECT report_month, base_currency, total_crc, total_usd, exchange_rate_used,
+        consolidated_amount, generated_at, version, is_latest, status
+      FROM report_snapshot
+      ORDER BY id DESC LIMIT 1
+    `).get();
+  }
+
   listSnapshotsByUser(userId: number, includeArchived = false): ReportSnapshotRecord[] {
     const stmt = moneyStatement(`
       SELECT
