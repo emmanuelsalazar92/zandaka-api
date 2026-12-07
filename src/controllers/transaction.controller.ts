@@ -1,13 +1,43 @@
 import { Request, Response } from 'express';
 import { TransactionService } from '../services/transaction.service';
 import {
+  confirmImportedTransferLink,
+  ImportedTransferLinkError,
+  unlinkImportedTransferLink,
+} from '../repositories/imported-transfer-link.repo';
+import {
+  confirmImportedTransferLinkSchema,
   getTransactionDetailSchema,
   getTransactionsSchema,
+  unlinkImportedTransferLinkSchema,
 } from '../validators/transaction.validator';
 
 const service = new TransactionService();
 
+function sendLinkResult(res: Response, action: () => unknown) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    return res.json(action());
+  } catch (error) {
+    if (error instanceof ImportedTransferLinkError) throw error;
+    throw { code: 'INTERNAL_ERROR', message: 'Could not update the imported transfer link' };
+  }
+}
+
 export class TransactionController {
+  static confirmImportedTransfer(req: Request, res: Response) {
+    const { body } = confirmImportedTransferLinkSchema.parse({ body: req.body });
+    return sendLinkResult(res, () => confirmImportedTransferLink(body));
+  }
+
+  static unlinkImportedTransfer(req: Request, res: Response) {
+    const { body, params } = unlinkImportedTransferLinkSchema.parse({
+      body: req.body,
+      params: req.params,
+    });
+    return sendLinkResult(res, () => unlinkImportedTransferLink(params.linkId, body.userId));
+  }
+
   static detail(req: Request, res: Response) {
     const { params, query } = getTransactionDetailSchema.parse({
       params: req.params,

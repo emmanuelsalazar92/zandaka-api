@@ -120,3 +120,15 @@ La imagen que incluye ZA-116 amplía el mismo comando `enable-projects.js --db` 
 Comprobar la lectura paginada de movimientos de un proyecto del perfil autorizado antes de usar la vinculación. Un proyecto sin vínculos devuelve una lista vacía. Un 503 `FEATURE_NOT_READY` indica que falta almacenamiento compatible. Registrar la preparación efectiva y conservar ambas tablas y sus datos al revertir imágenes. El instalador no reescribe transacciones, saldos ni importes, y no debe ejecutarse sobre la copia de auditoría.
 
 ZA-117 y ZA-118 usan esas mismas tablas auxiliares. Para verificar el PDF de Proyectos en el bloque de entrega, comprobar la generación en la imagen API con Chromium y fuentes del contenedor. Usar un proyecto sintético con varias páginas para comprobar totales, tildes, símbolo de colón y encabezados repetidos. La publicación de imágenes no ejecuta esta comprobación contra la base de testing.
+
+## ZA-148 · Preparar vínculos de transferencias importadas
+
+La API de ZA-148 requiere una tabla auxiliar `imported_transfer_link` para confirmar y desvincular movimientos. Prepararla explícitamente antes de promover la imagen. El arranque y el worker SSH vigente no realizan esta preparación. Registrar el responsable, la preparación efectiva y su evidencia al planificar el bloque.
+
+Verificar el volumen y el archivo real de testing, obtener un respaldo consistente y comprobar su integridad según esta guía. Con la imagen API candidata y el volumen de testing montado, sustituir el marcador por la ruta interna verificada al archivo existente.
+
+```sh
+node dist/scripts/enable-imported-transfer-links.js --db /RUTA_INTERNA_REAL_DE_TESTING.db
+```
+
+El instalador es aditivo y repetible. Valida tabla, índices, disparadores y claves foráneas. Verificar y registrar código de retorno, integridad y preservación de las transacciones y líneas existentes. Tras promover, comprobar el campo `importedTransferLink` mediante una consulta en testing y verificar confirmación, reintento y desvinculación sobre un libro sintético. Si hay que revertir las imágenes, conservar la tabla y su historial. Consultar el [contrato de ZA-148](imported-transfer-links.md).

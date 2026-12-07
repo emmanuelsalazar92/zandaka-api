@@ -2,12 +2,25 @@ import { Router } from 'express';
 import { TransactionController } from '../controllers/transaction.controller';
 import { validate } from '../middlewares/validator.middleware';
 import {
+  confirmImportedTransferLinkSchema,
   createTransactionSchema,
   getTransactionsSchema,
   getTransactionDetailSchema,
+  unlinkImportedTransferLinkSchema,
 } from '../validators/transaction.validator';
 
 const router = Router();
+
+router.post(
+  '/imported-transfer-links',
+  validate(confirmImportedTransferLinkSchema),
+  TransactionController.confirmImportedTransfer,
+);
+router.post(
+  '/imported-transfer-links/:linkId/unlink',
+  validate(unlinkImportedTransferLinkSchema),
+  TransactionController.unlinkImportedTransfer,
+);
 
 /**
  * @swagger
@@ -395,7 +408,7 @@ router.get('/', validate(getTransactionsSchema), TransactionController.list);
  *           minimum: 1
  *     responses:
  *       200:
- *         description: Complete transaction with ordered lines, names, currency, registration timestamp and read-only correction capability. Cache-Control no-store.
+ *         description: Complete transaction with ordered lines, names, currency, registration timestamp, read-only correction capability and importedTransferLink. Cache-Control no-store.
  *       400:
  *         description: Invalid or missing identifier or user scope
  *       404:

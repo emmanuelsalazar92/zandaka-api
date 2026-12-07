@@ -1,6 +1,7 @@
 import db from '../db/db';
 import { moneyStatement } from '../db/money-statement';
 import type { Transaction } from '../types';
+import { findImportedTransferLink } from './imported-transfer-link.repo';
 
 export interface TransactionDetail {
   id: number;
@@ -10,6 +11,7 @@ export interface TransactionDetail {
   type: Transaction['type'];
   createdAt: string | null;
   correction: { available: false; reason: 'NO_AUDITED_CORRECTION_FLOW' };
+  importedTransferLink: ReturnType<typeof findImportedTransferLink>;
   lines: Array<{
     id: number;
     accountId: number;
@@ -61,6 +63,7 @@ export class TransactionDetailRepository {
         type: transaction.type,
         createdAt: transaction.created_at ?? null,
         correction: { available: false, reason: 'NO_AUDITED_CORRECTION_FLOW' },
+        importedTransferLink: findImportedTransferLink(id, userId),
         lines: lines.map((line) => ({
           ...line,
           envelopeActive: line.envelopeActive === null ? null : Boolean(line.envelopeActive),

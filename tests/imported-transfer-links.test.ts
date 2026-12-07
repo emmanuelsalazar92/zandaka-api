@@ -1,0 +1,270 @@
+import { after, before, beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Database } from 'better-sqlite3';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo, Server } from 'node:net';
+import {
+  importedTransferLinksReady,
+  installImportedTransferLinks,
+} from '../src/db/imported-transfer-link';
+import { createSyntheticDb } from './helpers/synthetic-db';
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zandaka-imported-links-'));
+const dbPath = path.join(directory, 'ledger.db');
+process.env.DB_PATH = dbPath;
+createSyntheticDb(dbPath);
+let db: Database, server: Server, baseUrl: string;
+
+before(async () => {
+  db = (await import('../src/db/db')).db;
+  const { createApp } = await import('../src/app');
+  server = createApp().listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/transactions`;
+  db.exec(`
+    INSERT INTO user(id,name,base_currency) VALUES (1,'Synthetic','CRC'),(2,'Other','CRC');
+    INSERT INTO institution(id,user_id,name,type) VALUES (1,1,'Synthetic bank','BANK'),(2,2,'Other bank','BANK');
+    INSERT INTO account(id,user_id,institution_id,name,currency) VALUES
+      (1,1,1,'Source','CRC'),(2,1,1,'Destination','CRC'),(3,1,1,'Dollar account','USD'),(4,2,2,'Private','CRC');
+    INSERT INTO category(id,user_id,name) VALUES (1,1,'Synthetic category'),(2,2,'Private category');
+    INSERT INTO account_envelope(id,account_id,category_id) VALUES (1,1,1),(2,2,1),(3,3,1),(4,4,2);
+    INSERT INTO transactions(id,user_id,date,description,type) VALUES
+      (1,1,'2026-11-18','Bank A ref A500','EXPENSE'),
+      (2,1,'2026-11-19','Bank B ref B500','INCOME'),
+      (3,1,'2026-11-20','Second matching destination','INCOME'),
+      (4,1,'2026-11-20','Different cents','INCOME'),
+      (5,1,'2026-11-20','Same account','INCOME'),
+      (6,1,'2026-11-20','Different currency','INCOME'),
+      (7,2,'2026-11-20','Private movement','INCOME'),
+      (8,1,'2026-11-20','Native transfer','TRANSFER'),
+      (9,1,'2026-11-20','Adjustment','ADJUSTMENT'),
+      (10,1,'2026-11-20','Split expense','EXPENSE'),
+      (11,1,'2026-11-20','Malformed sign','EXPENSE'),
+      (12,1,'2026-11-20','Fractional cent','INCOME'),
+      (13,1,'2026-11-20','Foreign account reference','INCOME'),
+      (14,1,'2026-11-20','Another valid source','EXPENSE');
+    INSERT INTO transaction_line(transaction_id,account_id,envelope_id,amount) VALUES
+      (1,1,1,-500),(2,2,2,500),(3,2,2,500),
+      (4,2,2,500.01),(5,1,1,500),(6,3,3,500),(7,4,4,500),
+      (8,1,1,-500),(8,2,2,500),(9,1,1,-500),(10,1,1,-200),
+      (10,1,1,-300),(11,1,1,500),(12,2,2,500.001),
+      (13,4,4,500),(14,1,1,-500);
+  `);
+});
+
+beforeEach(() => {
+  // Reset only the auxiliary table, including self-referencing historical revisions.
+  db.pragma('foreign_keys = OFF');
+  db.exec('DROP TABLE IF EXISTS imported_transfer_link');
+  db.pragma('foreign_keys = ON');
+});
+
+async function request(route: string, data?: object) {
+  const response = await fetch(
+    baseUrl + route,
+    data && {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    },
+  );
+  return {
+    status: response.status,
+    cache: response.headers.get('cache-control'),
+    body: (await response.json()) as any,
+  };
+}
+const confirm = (outflowId = 1, inflowId = 2, previousLinkId?: number) =>
+  request('/imported-transfer-links', { userId: 1, outflowId, inflowId, previousLinkId });
+const unlink = (id: number, userId = 1) =>
+  request(`/imported-transfer-links/${id}/unlink`, { userId });
+const detail = (id: number) => request(`/${id}?userId=1`);
+const links = () => db.prepare('SELECT * FROM imported_transfer_link ORDER BY id').all();
+const ledger = () => ({
+  headers: db.prepare('SELECT * FROM transactions ORDER BY id').all(),
+  lines: db.prepare('SELECT * FROM transaction_line ORDER BY id').all(),
+  totals: db
+    .prepare(
+      'SELECT account_id, envelope_id, SUM(amount) FROM transaction_line GROUP BY 1,2 ORDER BY 1,2',
+    )
+    .all(),
+});
+
+test('explicit preparation is repeatable, additive and refuses incompatible tables', async () => {
+  const original = ledger();
+  assert.deepEqual((await detail(1)).body.importedTransferLink, { state: 'unavailable' });
+  assert.equal((await confirm()).status, 503);
+  db.exec('CREATE TABLE imported_transfer_link(id INTEGER PRIMARY KEY)');
+  assert.throws(() => installImportedTransferLinks(db));
+  assert.deepEqual(
+    db.prepare("SELECT name FROM sqlite_schema WHERE tbl_name = 'imported_transfer_link'").all(),
+    [{ name: 'imported_transfer_link' }],
+  );
+  db.exec('DROP TABLE imported_transfer_link');
+  installImportedTransferLinks(db);
+  installImportedTransferLinks(db);
+  assert.equal(importedTransferLinksReady(db), true);
+  assert.deepEqual((await detail(1)).body.importedTransferLink, { state: 'none' });
+  const legacy = await confirm();
+  assert.equal(legacy.status, 200);
+  assert.equal(legacy.body.outflow.sourceAmountText, null);
+  assert.deepEqual(ledger(), original);
+});
+
+test('confirm, inspect, unlink and explicitly relink without changing either original or any balance', async () => {
+  installImportedTransferLinks(db);
+  db.exec(`
+    ALTER TABLE transaction_line ADD COLUMN source_amount_text TEXT;
+    UPDATE transaction_line SET source_amount_text = '-500.00' WHERE transaction_id = 1;
+    UPDATE transaction_line SET source_amount_text = '500.00' WHERE transaction_id = 2;
+  `);
+  const original = ledger();
+  const { body: first, status, cache } = await confirm();
+  assert.equal(status, 200);
+  assert.equal(cache, 'no-store');
+  assert.equal(first.state, 'linked');
+  assert.equal(first.outflow.description, 'Bank A ref A500');
+  assert.equal(first.inflow.description, 'Bank B ref B500');
+  assert.equal(first.outflow.date, '2026-11-18');
+  assert.equal(first.inflow.date, '2026-11-19');
+  assert.equal(first.outflow.amount, -500);
+  assert.equal(first.inflow.amount, 500);
+  assert.equal(first.outflow.sourceAmountText, '-500.00');
+  assert.equal(first.inflow.sourceAmountText, '500.00');
+  assert.equal(first.outflow.currency, 'CRC');
+  for (const id of [1, 2]) assert.deepEqual((await detail(id)).body.importedTransferLink, first);
+  assert.deepEqual((await confirm()).body, first);
+  assert.equal((await unlink(first.id, 2)).status, 404);
+
+  const { body: closed } = await unlink(first.id);
+  assert.equal(closed.id, first.id);
+  assert.equal(closed.linkedAt, first.linkedAt);
+  assert.equal(closed.state, 'unlinked');
+  assert.ok(Date.parse(closed.unlinkedAt) >= Date.parse(closed.linkedAt));
+  assert.deepEqual((await unlink(first.id)).body, closed);
+  assert.deepEqual((await confirm()).body, closed);
+  assert.deepEqual((await detail(2)).body.importedTransferLink, closed);
+
+  const { body: renewed } = await confirm(1, 2, first.id);
+  assert.equal(renewed.state, 'linked');
+  assert.notEqual(renewed.id, first.id);
+  assert.equal(renewed.previousLinkId, first.id);
+  assert.deepEqual((await confirm(1, 2, first.id)).body, renewed);
+  assert.deepEqual((await confirm()).body, closed);
+  assert.deepEqual((await unlink(first.id)).body, closed);
+  assert.deepEqual((await detail(1)).body.importedTransferLink, renewed);
+  assert.throws(
+    () =>
+      db.prepare('UPDATE imported_transfer_link SET unlinked_at = NULL WHERE id = ?').run(first.id)
+        .changes,
+    /can only be closed/,
+  );
+  assert.throws(() => db.prepare('DELETE FROM transactions WHERE id = 1').run(), /FOREIGN KEY/);
+  installImportedTransferLinks(db);
+  assert.equal(links().length, 2);
+  assert.deepEqual(ledger(), original);
+});
+
+test('rejects ineligible originals and scopes both IDs and audit links to the owner', async () => {
+  installImportedTransferLinks(db);
+  for (const [from, to] of [
+    [1, 4],
+    [1, 5],
+    [1, 6],
+    [8, 2],
+    [9, 2],
+    [10, 2],
+    [11, 2],
+    [1, 12],
+    [1, 13],
+    [2, 1],
+    [1, 1],
+  ]) {
+    assert.equal((await confirm(from, to)).status, 400, `${from} to ${to}`);
+  }
+  const other = await confirm(1, 7);
+  assert.equal(other.status, 404);
+  assert.deepEqual(other.body, (await confirm(1, 999)).body);
+  assert.equal((await confirm(1, 2, 999)).status, 409);
+  assert.equal((await unlink(1)).status, 404);
+  assert.equal((await unlink(9007199254740992)).status, 400);
+  assert.deepEqual(links(), []);
+});
+
+test('accepts exact USD cents across owned accounts', async () => {
+  installImportedTransferLinks(db);
+  db.exec(`
+    INSERT INTO account(id,user_id,institution_id,name,currency) VALUES (5,1,1,'Second dollar account','USD');
+    INSERT INTO account_envelope(id,account_id,category_id) VALUES (5,5,1);
+    INSERT INTO transactions(id,user_id,date,description,type) VALUES
+      (15,1,'2026-11-20','USD debit','EXPENSE'),(16,1,'2026-11-21','USD credit','INCOME');
+    INSERT INTO transaction_line(transaction_id,account_id,envelope_id,amount) VALUES
+      (15,3,3,-0.02),(16,5,5,0.02);
+  `);
+  const original = ledger();
+  const { status, body } = await confirm(15, 16);
+  assert.equal(status, 200);
+  assert.deepEqual(
+    [body.outflow.currency, body.outflow.amount, body.inflow.currency, body.inflow.amount],
+    ['USD', -0.02, 'USD', 0.02],
+  );
+  assert.deepEqual(ledger(), original);
+});
+
+test('competing confirmations allow one link, and an unlinked movement can join a different pair', async () => {
+  installImportedTransferLinks(db);
+  const { body: first } = await confirm();
+  assert.equal((await confirm(14, 2)).status, 409);
+  await unlink(first.id);
+  const [a, b] = await Promise.all([confirm(1, 2, first.id), confirm(1, 3)]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  const winner = a.status === 200 ? a.body : b.body;
+  assert.equal(links().length, 2);
+  assert.equal((await detail(1)).body.importedTransferLink.id, winner.id);
+
+  // The database constraint also covers participation in the opposite role.
+  assert.throws(
+    () =>
+      db
+        .prepare(
+          `INSERT INTO imported_transfer_link
+    (user_id,outflow_id,inflow_id,linked_at) VALUES (1,2,1,'2026-11-20')`,
+        )
+        .run(),
+    /already linked/,
+  );
+  assert.equal(links().length, 2);
+});
+
+test('a failure after insertion rolls back the new link and preserves the ledger', async (context) => {
+  installImportedTransferLinks(db);
+  const original = ledger();
+  const prepare = db.prepare.bind(db);
+  let rowsBeforeFailure: unknown[] = [];
+  const readBack = context.mock.method(db, 'prepare', (sql: string) => {
+    if (sql === 'SELECT * FROM imported_transfer_link WHERE id = ? AND user_id = ?') {
+      rowsBeforeFailure = prepare('SELECT id FROM imported_transfer_link').all();
+      throw new Error('Synthetic read-back failure');
+    }
+    return prepare(sql);
+  });
+  try {
+    const failed = await confirm();
+    assert.equal(failed.status, 500);
+    assert.equal(failed.body.error.code, 'INTERNAL_ERROR');
+    assert.equal(rowsBeforeFailure.length, 1);
+    assert.deepEqual(links(), []);
+    assert.deepEqual(ledger(), original);
+  } finally {
+    readBack.mock.restore();
+  }
+  assert.equal((await confirm()).status, 200);
+});
+
+after(async () => {
+  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (db) db.close();
+  fs.rmSync(directory, { recursive: true, force: true });
+});

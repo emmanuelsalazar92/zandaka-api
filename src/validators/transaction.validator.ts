@@ -1,6 +1,27 @@
 import { z } from 'zod';
 
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+const importedTransferId = z.number().int().positive();
+
+export const confirmImportedTransferLinkSchema = z.object({
+  body: z.strictObject({
+    userId: importedTransferId,
+    outflowId: importedTransferId,
+    inflowId: importedTransferId,
+    previousLinkId: importedTransferId.nullish(),
+  }),
+});
+
+export const unlinkImportedTransferLinkSchema = z.object({
+  params: z.object({
+    linkId: z
+      .string()
+      .regex(/^[1-9]\d*$/)
+      .transform(Number)
+      .pipe(importedTransferId),
+  }),
+  body: z.strictObject({ userId: importedTransferId }),
+});
 
 const numberFromQuery = (value: unknown) => {
   if (typeof value === 'string' && value.trim() !== '') {
