@@ -216,6 +216,7 @@ router.post('/', validate(createTransactionSchema), TransactionController.create
  * /api/transactions:
  *   get:
  *     summary: List transactions with filters
+ *     description: The type filter groups actively linked imported movements under TRANSFER. Each result preserves its stored type and date and includes importedTransferCounterpartId when linked.
  *     tags: [Transactions]
  *     parameters:
  *       - in: query

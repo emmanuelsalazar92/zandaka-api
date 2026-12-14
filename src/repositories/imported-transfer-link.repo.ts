@@ -1,6 +1,7 @@
 import db from '../db/db';
 import { importedTransferLinksReady } from '../db/imported-transfer-link';
 import { tryDecimalInput } from '../utils/money';
+import { hasBudgetEvidence } from './imported-transfer-budget-evidence';
 
 interface SideLine {
   lineId: number;
@@ -208,6 +209,13 @@ export function confirmImportedTransferLink(request: LinkRequest) {
           'CONFLICT',
           'A movement already belongs to an active transfer link',
         );
+
+      if (hasBudgetEvidence(db, userId, from, to)) {
+        throw new ImportedTransferLinkError(
+          'CONFLICT',
+          'A movement is already recorded as budget evidence',
+        );
+      }
 
       const { lastInsertRowid } = db
         .prepare(

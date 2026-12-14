@@ -1,5 +1,6 @@
 import { moneyStatement } from '../db/money-statement';
 import db from '../db/db';
+import { importedTransferCounterpart } from '../db/transaction-classification';
 import { Transaction, TransactionLine } from '../types';
 import { assertLedgerCapacity } from './ledger-money';
 
@@ -87,6 +88,7 @@ export class TransactionRepository {
     data: Array<
       Transaction & {
         amount: number;
+        imported_transfer_counterpart_id?: number;
         account_currency?: string | null;
         lines: Array<
           TransactionLine & {
@@ -126,8 +128,9 @@ export class TransactionRepository {
       conditions.push('t.date <= ?');
       values.push(params.to);
     }
+    const counterpart = importedTransferCounterpart(db);
     if (params.type) {
-      conditions.push('t.type = ?');
+      conditions.push(`CASE WHEN (${counterpart}) IS NOT NULL THEN 'TRANSFER' ELSE t.type END = ?`);
       values.push(params.type);
     }
     if (params.q) {
@@ -213,6 +216,7 @@ export class TransactionRepository {
         LIMIT ? OFFSET ?
       )
       SELECT t.*,
+             (${counterpart}) AS imported_transfer_counterpart_id,
              tt.total_amount,
              tl.id as line_id,
              tl.account_id,
@@ -240,6 +244,7 @@ export class TransactionRepository {
       number,
       Transaction & {
         amount: number;
+        imported_transfer_counterpart_id?: number;
         account_currency?: string | null;
         lines: Array<
           TransactionLine & {
@@ -260,6 +265,9 @@ export class TransactionRepository {
           date: row.date,
           description: row.description,
           type: row.type,
+          ...(row.imported_transfer_counterpart_id !== null && {
+            imported_transfer_counterpart_id: row.imported_transfer_counterpart_id,
+          }),
           created_at: row.created_at,
           updated_at: row.updated_at,
           amount: row.total_amount ?? 0,

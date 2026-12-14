@@ -1,4 +1,5 @@
 import type { Database } from 'better-sqlite3';
+import { importedTransferCounterpart } from '../db/transaction-classification';
 
 export type ProjectMovementKind = 'expense' | 'refund';
 export type ProjectMovementSearch = {
@@ -51,7 +52,8 @@ const joins = `
   ${dimensions}`;
 
 // The same ledger criteria govern search, linking, and display of previously linked lines.
-const eligibleKind = `CASE
+const eligibleKind = (db: Database) => `CASE
+  WHEN (${importedTransferCounterpart(db)}) IS NOT NULL THEN NULL
   WHEN t.type = 'EXPENSE' AND decimal_cmp(tl.amount, '0') < 0 THEN 'expense'
   WHEN t.type = 'INCOME' AND decimal_cmp(tl.amount, '0') > 0 THEN 'refund'
 END`;
@@ -65,7 +67,7 @@ type SearchLine = MovementLine & { linkedKind: ProjectMovementKind | null };
 const linked = `${joins}
   JOIN project_transaction_line ptl
     ON ptl.project_id = @projectId AND ptl.transaction_line_id = tl.id`;
-const eligible = `COALESCE((${eligibleKind}) = ptl.kind, 0)`;
+const eligible = (db: Database) => `COALESCE((${eligibleKind(db)}) = ptl.kind, 0)`;
 
 export class ProjectMovementsRepository {
   constructor(private db: Database) {}
@@ -94,7 +96,8 @@ export class ProjectMovementsRepository {
     if (search.q) condition.push("instr(lower(COALESCE(t.description, '')), lower(@q)) > 0");
     if (search.from) condition.push('t.date >= @from');
     if (search.to) condition.push('t.date <= @to');
-    const lineConditions = ['tl.transaction_id = t.id', `(${eligibleKind}) = @kind`];
+    const kind = eligibleKind(this.db);
+    const lineConditions = ['tl.transaction_id = t.id', `(${kind}) = @kind`];
     if (search.accountId) lineConditions.push('a.id = @accountId');
     if (search.categoryId) lineConditions.push('c.id = @categoryId');
     if (search.currency) lineConditions.push('UPPER(a.currency) = @currency');
@@ -123,7 +126,7 @@ export class ProjectMovementsRepository {
       JOIN matches m ON m.id = t.id
       LEFT JOIN project_transaction_line ptl
         ON ptl.project_id = @projectId AND ptl.transaction_line_id = tl.id
-      WHERE (${eligibleKind}) = @kind
+      WHERE (${kind}) = @kind
       ${sort}
     `,
       )
@@ -150,7 +153,7 @@ export class ProjectMovementsRepository {
       WITH lines AS (
         SELECT substr(t.date, 1, 10) AS day, UPPER(a.currency) AS currency,
           c.id AS categoryId, c.name AS categoryName, tl.amount, ptl.kind,
-          ${eligible} AS included,
+          ${eligible(this.db)} AS included,
           MAX(COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', t.updated_at), ''),
               COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', tl.updated_at), '')) AS changed
         ${linked}
@@ -182,7 +185,7 @@ export class ProjectMovementsRepository {
         `
       SELECT ${fields}, ptl.kind
       ${linked}
-      WHERE ${eligible} = 1
+      WHERE ${eligible(this.db)} = 1
       ORDER BY substr(t.date, 1, 10), t.id, tl.id
       LIMIT @limit
     `,
@@ -191,8 +194,9 @@ export class ProjectMovementsRepository {
   }
 
   list(projectId: string, owner: number, page: number, filter?: ProjectBreakdownFilter) {
+    const included = eligible(this.db);
     const scope = filter
-      ? `${linked} WHERE ${eligible} = 1 AND UPPER(a.currency) = @currency AND c.id IS @categoryId`
+      ? `${linked} WHERE ${included} = 1 AND UPPER(a.currency) = @currency AND c.id IS @categoryId`
       : linked;
     const params = { projectId, owner, pageSize, offset: (page - 1) * pageSize, ...filter };
     const { total } = this.db.prepare(`SELECT count(*) AS total ${scope}`).get(params) as {
@@ -202,7 +206,7 @@ export class ProjectMovementsRepository {
       this.db
         .prepare(
           `
-      SELECT ${fields}, ptl.kind, ${eligible} AS eligible
+      SELECT ${fields}, ptl.kind, ${included} AS eligible
       ${scope} ${sort} LIMIT @pageSize OFFSET @offset
     `,
         )
@@ -213,7 +217,7 @@ export class ProjectMovementsRepository {
 
   planAdd(projectId: string, owner: number, lineIds: number[], kind: ProjectMovementKind) {
     const find = this.db.prepare(`
-      SELECT (${eligibleKind}) AS eligibleKind, ptl.kind AS linkedKind
+      SELECT (${eligibleKind(this.db)}) AS eligibleKind, ptl.kind AS linkedKind
       ${joins} LEFT JOIN project_transaction_line ptl
         ON ptl.project_id = @projectId AND ptl.transaction_line_id = tl.id
       WHERE tl.id = @lineId

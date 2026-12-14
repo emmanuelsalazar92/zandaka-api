@@ -10,6 +10,7 @@ import {
   installImportedTransferLinks,
 } from '../src/db/imported-transfer-link';
 import { createSyntheticDb } from './helpers/synthetic-db';
+import { importedTransferCounterpart } from '../src/db/transaction-classification';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zandaka-imported-links-'));
 const dbPath = path.join(directory, 'ledger.db');
@@ -75,6 +76,12 @@ async function request(route: string, data?: object) {
     cache: response.headers.get('cache-control'),
     body: (await response.json()) as any,
   };
+}
+
+async function getApi(route: string) {
+  const response = await fetch(baseUrl.replace('/api/transactions', '/api') + route);
+  assert.equal(response.status, 200);
+  return (await response.json()) as any;
 }
 const confirm = (outflowId = 1, inflowId = 2, previousLinkId?: number) =>
   request('/imported-transfer-links', { userId: 1, outflowId, inflowId, previousLinkId });
@@ -261,6 +268,108 @@ test('a failure after insertion rolls back the new link and preserves the ledger
     readBack.mock.restore();
   }
   assert.equal((await confirm()).status, 200);
+});
+
+test('operating views exclude each leg on its own accounting date, with cutoff balances intact', async () => {
+  const { ReconciliationRepository } = await import('../src/repositories/reconciliation.repo');
+  const reconciliation = new ReconciliationRepository();
+  db.exec(`
+    DELETE FROM transaction_line WHERE transaction_id = 12;
+    INSERT INTO transactions(id,user_id,date,description,type) VALUES
+      (20,1,'2026-01-01','Opening A','INCOME'),(21,1,'2026-01-31','Debit','EXPENSE'),
+      (22,1,'2026-02-01','Credit','INCOME'),(23,1,'2026-02-02','Expense','EXPENSE'),
+      (24,1,'2026-02-03','Native','TRANSFER');
+    INSERT INTO transaction_line(transaction_id,account_id,envelope_id,amount) VALUES
+      (20,1,1,1500),(21,1,1,-500),(22,2,2,500),(23,1,1,-30),(24,1,1,-5),(24,2,2,5);
+  `);
+  installImportedTransferLinks(db);
+  const monthly = (month: string, legacy = false) =>
+    getApi(`/reports/monthly-expenses?month=${month}${legacy ? '' : '&type=EXPENSE'}`);
+  const history = async (month: string, type: string) => {
+    const result = await request(
+      `?userId=1&type=${type}&from=${month}-01&to=${month}-${month === '2026-02' ? '28' : '31'}`,
+    );
+    assert.equal(result.status, 200);
+    assert.equal(result.body.meta.totalItems, result.body.data.length);
+    return result.body.data as {
+      id: number;
+      type: string;
+      amount: number;
+      importedTransferCounterpartId?: number;
+    }[];
+  };
+  const balances = () => [
+    reconciliation.computeCalculatedBalance(1, '2026-01-31'),
+    reconciliation.computeCalculatedBalance(2, '2026-01-31'),
+    reconciliation.computeCalculatedBalance(2, '2026-02-01'),
+  ];
+  const balanceReports = await getApi('/reports/account-balances');
+  const before = ledger();
+  assert.deepEqual(balances(), [1000, 0, 500]);
+  assert.equal((await monthly('2026-01'))[0].total, -500);
+  const confirmed = await confirm(21, 22);
+  assert.equal(confirmed.status, 200);
+  assert.deepEqual(await monthly('2026-01'), []);
+  assert.deepEqual(await monthly('2026-01', true), []);
+  assert.equal((await monthly('2026-02'))[0].total, -30);
+  assert.equal((await monthly('2026-02', true))[0].total, -35);
+  assert.deepEqual(await history('2026-01', 'EXPENSE'), []);
+  assert.deepEqual(await history('2026-02', 'INCOME'), []);
+  const janTransfers = await history('2026-01', 'TRANSFER');
+  assert.deepEqual(
+    janTransfers.map(({ id, type, amount, importedTransferCounterpartId }) => [
+      id,
+      type,
+      amount,
+      importedTransferCounterpartId,
+    ]),
+    [[21, 'EXPENSE', -500, 22]],
+  );
+  assert.deepEqual(
+    (await history('2026-02', 'TRANSFER')).map(({ id }) => id),
+    [24, 22],
+  );
+  assert.deepEqual(balances(), [1000, 0, 500]);
+  assert.deepEqual(await getApi('/reports/account-balances'), balanceReports);
+  assert.equal((await unlink(confirmed.body.id)).status, 200);
+  assert.equal((await monthly('2026-01'))[0].total, -500);
+  assert.equal((await history('2026-02', 'INCOME'))[0].id, 22);
+  assert.deepEqual(ledger(), before);
+});
+
+test('classification uses SQLite indexes on both link endpoints', () => {
+  installImportedTransferLinks(db);
+  const query = `SELECT (${importedTransferCounterpart(db)}) FROM transactions t WHERE t.user_id = ?`;
+  const plan = db.prepare(`EXPLAIN QUERY PLAN ${query}`).all(1) as { detail: string }[];
+  assert.ok(plan.some(({ detail }) => detail.includes('idx_imported_transfer_outflow')));
+  assert.ok(plan.some(({ detail }) => detail.includes('idx_imported_transfer_inflow')));
+});
+
+test('project evidence is preserved and excluded during an active transfer link', async () => {
+  const { installProjectMovements } = await import('../src/db/project');
+  const { ProjectMovementsRepository } = await import('../src/repositories/project-movements.repo');
+  installImportedTransferLinks(db);
+  installProjectMovements(db);
+  db.exec(`
+    INSERT INTO project (id,user_id,title,created_at,updated_at)
+      VALUES ('synthetic',1,'Synthetic project','2026-11-01','2026-11-01');
+    INSERT INTO project_transaction_line (project_id,transaction_line_id,kind)
+      SELECT 'synthetic',id,'expense' FROM transaction_line WHERE transaction_id=1;
+  `);
+  const projects = new ProjectMovementsRepository(db);
+  const search = () =>
+    projects.search('synthetic', 1, { kind: 'expense', transactionId: 1, page: 1 });
+  const existing = () => projects.list('synthetic', 1, 1).items;
+  assert.equal(search().total, 1);
+  assert.equal(existing()[0].eligible, true);
+  const confirmation = await confirm();
+  assert.equal(confirmation.status, 200);
+  assert.equal(search().total, 0);
+  assert.equal(existing()[0].eligible, false);
+  assert.equal([...projects.groups('synthetic', 1)][0].excluded, 1);
+  assert.deepEqual(projects.linesForReport('synthetic', 1, 10), []);
+  assert.equal((await unlink(confirmation.body.id)).status, 200);
+  assert.equal(existing()[0].eligible, true);
 });
 
 after(async () => {
