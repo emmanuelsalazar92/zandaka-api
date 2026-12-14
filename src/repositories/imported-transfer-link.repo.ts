@@ -182,12 +182,68 @@ export function findImportedTransferCandidates(
       .get({ movementId, userId: options.userId });
     if (existing) throw new ImportedTransferLinkError('CONFLICT', 'Transaction is already in use');
 
-    const pageSize = 10;
-    const outflow = isOutflow ? '@movementId' : 't.id';
-    const inflow = isOutflow ? 't.id' : '@movementId';
-    const rows = db
-      .prepare(
-        `
+    return {
+      anchor,
+      ...searchOppositeLegs(
+        { ...anchor, type: isOutflow ? 'EXPENSE' : 'INCOME', userId: options.userId },
+        movementId,
+        options,
+      ),
+    };
+  })();
+}
+
+export type DraftTransferSide = {
+  userId: number;
+  date: string;
+  accountId: number;
+  envelopeId: number;
+  currency: 'CRC' | 'USD';
+  type: 'EXPENSE' | 'INCOME';
+  amount: number;
+};
+
+export function findDraftTransferMatches(draft: DraftTransferSide) {
+  return searchOppositeLegs(draft, null, { days: 5, page: 1, q: '' }).items;
+}
+
+export function findImportDuplicateRows(draft: DraftTransferSide) {
+  return db
+    .prepare(
+      `
+    SELECT t.id, t.date, COALESCE(t.description, '') AS description, t.type,
+      tl.id AS lineId, tl.account_id AS accountId, tl.envelope_id AS envelopeId,
+      a.name AS accountName, c.name AS categoryName, a.currency, @amount AS amount
+    FROM transactions t JOIN transaction_line tl ON tl.transaction_id = t.id
+    JOIN account a ON a.id = tl.account_id AND a.user_id = t.user_id
+    LEFT JOIN account_envelope e ON e.id = tl.envelope_id AND e.account_id = a.id
+    LEFT JOIN category c ON c.id = e.category_id AND c.user_id = t.user_id
+    WHERE t.user_id = @userId AND t.type = @type AND t.date = @date
+      AND tl.account_id = @accountId AND a.currency = @currency
+      AND money_try_amount(tl.amount, a.currency) = @amount
+      AND NOT EXISTS (
+        SELECT 1 FROM transaction_line another WHERE another.transaction_id = t.id AND another.id <> tl.id
+      )
+    ORDER BY t.id DESC LIMIT 10
+  `,
+    )
+    .all(draft);
+}
+
+function searchOppositeLegs(
+  anchor: Pick<DraftTransferSide, 'userId' | 'date' | 'accountId' | 'currency' | 'type' | 'amount'>,
+  movementId: number | null,
+  options: { days: number; page: number; q: string },
+) {
+  const counterpart = importedTransferCounterpart(db);
+  const budgetEvidence = budgetEvidencePredicate(db, 't.id', 'tl.id');
+  const pageSize = 10;
+  const isOutflow = anchor.type === 'EXPENSE';
+  const outflow = isOutflow ? '@movementId' : 't.id';
+  const inflow = isOutflow ? 't.id' : '@movementId';
+  const rows = db
+    .prepare(
+      `
       SELECT t.id, t.date, COALESCE(t.description, '') AS description, t.type,
         tl.id AS lineId, tl.account_id AS accountId, tl.envelope_id AS envelopeId,
         a.name AS accountName, c.name AS categoryName, a.currency, @amount AS amount,
@@ -211,29 +267,27 @@ export function findImportedTransferCandidates(
       ORDER BY abs(julianday(date(t.date)) - julianday(date(@day))), t.date, t.id
       LIMIT @limit OFFSET @offset
     `,
-      )
-      .all({
-        movementId,
-        userId: options.userId,
-        type: isOutflow ? 'INCOME' : 'EXPENSE',
-        day: anchor.date,
-        start: `-${options.days} days`,
-        end: `+${options.days} days`,
-        accountId: anchor.accountId,
-        currency: anchor.currency,
-        amount: -anchor.amount,
-        q: options.q,
-        limit: pageSize + 1,
-        offset: (options.page - 1) * pageSize,
-      });
-    return {
-      anchor,
-      items: rows.slice(0, pageSize),
-      page: options.page,
-      pageSize,
-      hasNext: options.page < 100 && rows.length > pageSize,
-    };
-  })();
+    )
+    .all({
+      movementId,
+      userId: anchor.userId,
+      type: isOutflow ? 'INCOME' : 'EXPENSE',
+      day: anchor.date,
+      start: `-${options.days} days`,
+      end: `+${options.days} days`,
+      accountId: anchor.accountId,
+      currency: anchor.currency,
+      amount: -anchor.amount,
+      q: options.q,
+      limit: pageSize + 1,
+      offset: (options.page - 1) * pageSize,
+    });
+  return {
+    items: rows.slice(0, pageSize),
+    page: options.page,
+    pageSize,
+    hasNext: options.page < 100 && rows.length > pageSize,
+  };
 }
 
 export function confirmImportedTransferLink(request: LinkRequest) {

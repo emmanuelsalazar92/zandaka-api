@@ -7,10 +7,23 @@ import {
   getImportedTransferCandidatesSchema,
   getTransactionsSchema,
   getTransactionDetailSchema,
+  postTransferImportSchema,
+  previewTransferImportSchema,
   unlinkImportedTransferLinkSchema,
 } from '../validators/transaction.validator';
 
 const router = Router();
+
+router.post(
+  '/imported-transfer-rows/preview',
+  validate(previewTransferImportSchema),
+  TransactionController.previewTransferImport,
+);
+router.post(
+  '/imported-transfer-rows',
+  validate(postTransferImportSchema),
+  TransactionController.postTransferImport,
+);
 
 router.get(
   '/:id/imported-transfer-candidates',

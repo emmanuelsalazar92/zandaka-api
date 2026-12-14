@@ -463,6 +463,124 @@ test('candidate reads match exact owned legs, sort ties and page without creatin
     otherSession.body.id,
   );
   assert.equal((await candidateRequest(2, 'userId=1&q=14')).body.items[0].id, 14);
+  db.prepare('DELETE FROM transaction_line WHERE transaction_id = 53').run();
+});
+
+test('preview and durable import handle both bank orders, similar rows and a lost receipt', async () => {
+  const { randomUUID } = await import('node:crypto');
+  const { installImportedTransferImport } = await import('../src/db/imported-transfer-import');
+  installImportedTransferLinks(db);
+  const endpoint = '/imported-transfer-rows';
+  const make = (date: string, debit: boolean) => ({
+    userId: 1,
+    date,
+    amount: debit ? -500 : 500,
+    type: debit ? 'EXPENSE' : 'INCOME',
+    currency: 'CRC',
+    accountId: debit ? 1 : 2,
+    envelopeId: debit ? 1 : 2,
+  });
+  const post = (draft: ReturnType<typeof make>) => ({
+    ...draft,
+    requestId: randomUUID(),
+    description: draft.amount < 0 ? 'Bank A different code' : 'Bank B credit K24',
+    bankFormat: draft.amount < 0 ? 'grupo-mutual' : 'bac-credomatic',
+    sourceReference: draft.amount > 0 ? 'K24' : undefined,
+  });
+
+  assert.equal((await request(endpoint + '/preview', make('2027-01-01', true))).status, 503);
+  installImportedTransferImport(db);
+  installImportedTransferImport(db);
+  for (const [day, debitFirst] of [
+    ['2027-01-01', true],
+    ['2027-02-01', false],
+  ] as const) {
+    const first = make(day, debitFirst);
+    const second = make(day, !debitFirst);
+    const start = ledger().headers.length;
+    const empty = await request(endpoint + '/preview', first);
+    assert.equal(empty.status, 200);
+    assert.equal(empty.cache, 'no-store');
+    assert.deepEqual(empty.body.counterparts, []);
+    assert.equal(ledger().headers.length, start);
+
+    const firstPost = post(first);
+    const [firstResult, retry] = await Promise.all([
+      request(endpoint, firstPost),
+      request(endpoint, firstPost),
+    ]);
+    assert.equal(firstResult.status, 200);
+    assert.deepEqual(firstResult.body, retry.body);
+    const firstId = firstResult.body.id;
+    assert.equal((await detail(firstId)).body.importedTransferPending, true);
+    assert.equal((await detail(firstId)).body.type, first.type);
+    assert.deepEqual(
+      (await request(endpoint + '/preview', first)).body.similar.map(
+        (item: { id: number }) => item.id,
+      ),
+      [firstId],
+    );
+    assert.equal((await request(endpoint, post(first))).status, 409);
+    assert.equal(
+      (await request(endpoint, { ...firstPost, description: 'Altered retry' })).status,
+      409,
+    );
+    assert.equal((await request(endpoint + '/preview', { ...first, userId: 2 })).status, 404);
+
+    const preview = await request(endpoint + '/preview', second);
+    assert.deepEqual(
+      preview.body.counterparts.map((item: { id: number }) => item.id),
+      [firstId],
+    );
+    const secondPost = post(second);
+    const saved = await request(endpoint, secondPost);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const secondId = saved.body.id;
+    assert.equal(ledger().headers.length, start + 2);
+    assert.deepEqual((await request(endpoint, secondPost)).body, saved.body);
+    assert.equal((await detail(secondId)).body.importedTransferPending, true);
+    const linked = await confirm(debitFirst ? firstId : secondId, debitFirst ? secondId : firstId);
+    assert.equal(linked.status, 200);
+    assert.equal((await detail(secondId)).body.importedTransferPending, undefined);
+    assert.equal(ledger().headers.length, start + 2);
+    assert.equal((await request(endpoint, post(second))).status, 409);
+  }
+  assert.ok(
+    db.prepare("SELECT 1 FROM imported_transfer_import WHERE source_reference='K24'").get(),
+  );
+});
+
+test('a failed receipt rolls back the imported ledger row and can be retried', async (context) => {
+  const { randomUUID } = await import('node:crypto');
+  installImportedTransferLinks(db);
+  const original = ledger();
+  const prepare = db.prepare.bind(db);
+  const fault = context.mock.method(db, 'prepare', (sql: string) => {
+    if (sql.trimStart().startsWith('INSERT INTO imported_transfer_import')) {
+      throw new Error('Synthetic receipt failure');
+    }
+    return prepare(sql);
+  });
+  const payload = {
+    userId: 1,
+    requestId: randomUUID(),
+    bankFormat: 'grupo-mutual',
+    description: 'New row',
+    date: '2027-03-01',
+    type: 'EXPENSE',
+    accountId: 1,
+    envelopeId: 1,
+    currency: 'CRC',
+    amount: -500,
+  };
+  try {
+    assert.equal((await request('/imported-transfer-rows', payload)).status, 500);
+    assert.deepEqual(ledger(), original);
+  } finally {
+    fault.mock.restore();
+  }
+  assert.equal((await request('/imported-transfer-rows', payload)).status, 200);
+  assert.equal(ledger().headers.length, original.headers.length + 1);
 });
 
 after(async () => {

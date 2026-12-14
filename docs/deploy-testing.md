@@ -132,3 +132,9 @@ node dist/scripts/enable-imported-transfer-links.js --db /RUTA_INTERNA_REAL_DE_T
 ```
 
 El instalador es aditivo y repetible. Valida tabla, índices, disparadores y claves foráneas. Verificar y registrar código de retorno, integridad y preservación de las transacciones y líneas existentes. Tras promover, comprobar el campo `importedTransferLink` mediante una consulta en testing y verificar confirmación, reintento y desvinculación sobre un libro sintético. Si hay que revertir las imágenes, conservar la tabla y su historial. Consultar el [contrato de ZA-148](imported-transfer-links.md).
+
+### ZA-151 · Recibos de transferencias importadas
+
+Ejecutar el mismo instalador con la imagen API que incluye ZA-151. Ahora verifica y prepara `imported_transfer_link` e `imported_transfer_import` en una sola operación. Conservar ambas tablas y sus registros al revertir imágenes. La primera acredita el vínculo y la segunda permite recuperar el ID de una importación marcada aunque se pierda la respuesta.
+
+Las imágenes Web y API deben incluir ZA-151 juntas. Con datos sintéticos, verificar consulta de candidatos, importación marcada, recuperación del recibo con el mismo UUID y confirmación posterior en Movimientos. Registrar la preparación de ambas tablas antes de promover e identificar quién la ejecutó. El worker actual carece de esta preparación.

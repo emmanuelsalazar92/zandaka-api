@@ -32,3 +32,15 @@ Se comprueban propietario, dirección, moneda, importe exacto, una sola línea, 
 La ficha exige elegir y revisar ambos lados, incluso con una sola coincidencia. Confirmar revalida la elegibilidad en la transacción de ZA-148. Si se pierde la respuesta, el botón de reintento conserva los mismos IDs y la misma revisión. Si otra sesión cambió el vínculo, actualizar la ficha permite comprobar el estado actual. Desvincular también requiere confirmación y refresca la ficha y los resultados de Movimientos.
 
 La API responde 400 para parámetros o movimientos incompatibles, 404 para el original ausente o fuera del alcance, 409 para un movimiento en uso y 503 si falta la preparación de ZA-148. ZA-150 utiliza el almacenamiento existente. Publicar web y API compatibles y comprobar el flujo con datos sintéticos según la [guía de despliegue](deploy-testing.md).
+
+## Importar desde dos bancos · ZA-151
+
+La revisión por lotes permite consultar una fila asignada y marcarla como **Transferencia pendiente de vincular**. La consulta muestra hasta diez contrapartes exactas en otras cuentas propias en los cinco días anteriores o posteriores. También muestra movimientos de la misma cuenta, día, signo y monto para detectar posibles duplicados. Si ya se registró la fila, abrir su ficha desde la revisión evita volver a importarla. Si representa una operación distinta, se puede confirmar esa decisión tras revisar posibles coincidencias.
+
+El lote guarda la fila marcada y su recibo en una sola transacción SQLite. El ingreso o gasto conserva su clasificación hasta que se confirme el vínculo desde Movimientos. El recibo de importación lleva a la ficha por ID y el vínculo se confirma allí mediante ZA-150, incluso con una sola coincidencia. Una respuesta perdida se reintenta con el UUID original y devuelve el mismo ID. Si un movimiento similar aparece entre la consulta y la escritura, la API devuelve 409 y exige revisión.
+
+- `POST /api/transactions/imported-transfer-rows/preview` recibe `userId`, `accountId`, `envelopeId`, `date`, `currency`, `type` e `amount`. Devuelve `counterparts` y `similar`. La consulta es de solo lectura.
+- `POST /api/transactions/imported-transfer-rows` recibe los mismos datos, más `requestId`, `description`, `bankFormat`, los textos de origen disponibles y, tras revisar una coincidencia, `allowSimilar`. Devuelve `{ id }`. Una misma clave de un propietario con datos distintos devuelve 409. El código de referencia de BAC se conserva cuando existe. Las descripciones no identifican una transferencia.
+- La pestaña conserva solo las filas marcadas y los identificadores de sus recibos al recargar. Incluye los datos procesados de esas filas para repetir exactamente una petición perdida. Los borradores sin enviar se pueden quitar. Las filas ordinarias mantienen el diario de ZA-96.
+
+La imagen API que incluya ZA-151 prepara `imported_transfer_import` junto con `imported_transfer_link` usando el instalador de ZA-148 actualizado. Se conserva la evidencia previa y el libro original. Consultar la [guía de despliegue](deploy-testing.md).

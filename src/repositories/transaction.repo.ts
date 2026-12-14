@@ -1,6 +1,7 @@
 import { moneyStatement } from '../db/money-statement';
 import db from '../db/db';
 import { importedTransferCounterpart } from '../db/transaction-classification';
+import { importedTransferPending } from '../db/imported-transfer-import';
 import { Transaction, TransactionLine } from '../types';
 import { assertLedgerCapacity } from './ledger-money';
 
@@ -89,6 +90,7 @@ export class TransactionRepository {
       Transaction & {
         amount: number;
         imported_transfer_counterpart_id?: number;
+        imported_transfer_pending?: true;
         account_currency?: string | null;
         lines: Array<
           TransactionLine & {
@@ -217,6 +219,7 @@ export class TransactionRepository {
       )
       SELECT t.*,
              (${counterpart}) AS imported_transfer_counterpart_id,
+             (${importedTransferPending(db)}) AS imported_transfer_pending,
              tt.total_amount,
              tl.id as line_id,
              tl.account_id,
@@ -245,6 +248,7 @@ export class TransactionRepository {
       Transaction & {
         amount: number;
         imported_transfer_counterpart_id?: number;
+        imported_transfer_pending?: true;
         account_currency?: string | null;
         lines: Array<
           TransactionLine & {
@@ -268,6 +272,10 @@ export class TransactionRepository {
           ...(row.imported_transfer_counterpart_id !== null && {
             imported_transfer_counterpart_id: row.imported_transfer_counterpart_id,
           }),
+          ...(row.imported_transfer_pending &&
+            row.imported_transfer_counterpart_id === null && {
+              imported_transfer_pending: true,
+            }),
           created_at: row.created_at,
           updated_at: row.updated_at,
           amount: row.total_amount ?? 0,

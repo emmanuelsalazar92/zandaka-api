@@ -54,6 +54,39 @@ const dateString = z
     return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
   }, 'Invalid date format');
 
+const draftImportFields = {
+  userId: importedTransferId,
+  accountId: importedTransferId,
+  envelopeId: importedTransferId,
+  currency: z.enum(['CRC', 'USD']),
+  date: dateString,
+};
+const draftImportAmount = (type: 'INCOME' | 'EXPENSE') =>
+  z.strictObject({
+    ...draftImportFields,
+    type: z.literal(type),
+    amount: type === 'INCOME' ? z.number().positive() : z.number().negative(),
+  });
+const debitImport = draftImportAmount('EXPENSE');
+const creditImport = draftImportAmount('INCOME');
+export const previewTransferImportSchema = z.object({
+  body: z.discriminatedUnion('type', [debitImport, creditImport]),
+});
+const transferImportFields = {
+  requestId: z.uuidv4(),
+  bankFormat: z.enum(['grupo-mutual', 'bac-credomatic']),
+  description: z.string().min(1).max(1000),
+  sourceReference: z.string().min(1).max(200).optional(),
+  sourceAmountText: z.string().max(200).optional(),
+  allowSimilar: z.boolean().optional(),
+};
+export const postTransferImportSchema = z.object({
+  body: z.discriminatedUnion('type', [
+    debitImport.extend(transferImportFields),
+    creditImport.extend(transferImportFields),
+  ]),
+});
+
 export const createTransactionSchema = z.object({
   body: z.object({
     userId: z.number().int().positive(),

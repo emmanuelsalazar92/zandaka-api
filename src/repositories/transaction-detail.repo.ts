@@ -2,6 +2,7 @@ import db from '../db/db';
 import { moneyStatement } from '../db/money-statement';
 import type { Transaction } from '../types';
 import { findImportedTransferLink } from './imported-transfer-link.repo';
+import { importedTransferPending } from '../db/imported-transfer-import';
 
 export interface TransactionDetail {
   id: number;
@@ -12,6 +13,7 @@ export interface TransactionDetail {
   createdAt: string | null;
   correction: { available: false; reason: 'NO_AUDITED_CORRECTION_FLOW' };
   importedTransferLink: ReturnType<typeof findImportedTransferLink>;
+  importedTransferPending?: true;
   lines: Array<{
     id: number;
     accountId: number;
@@ -30,8 +32,9 @@ export class TransactionDetailRepository {
   findForUser(id: number, userId: number): TransactionDetail | null {
     return db.transaction((): TransactionDetail | null => {
       const transaction = moneyStatement(
-        "SELECT id, user_id, date, COALESCE(description, '') AS description, type, created_at FROM transactions WHERE id = ? AND user_id = ?",
-      ).get(id, userId) as Transaction | undefined;
+        `SELECT t.id, t.user_id, t.date, COALESCE(t.description, '') AS description, t.type, t.created_at,
+          (${importedTransferPending(db)}) AS imported_pending FROM transactions t WHERE t.id = ? AND t.user_id = ?`,
+      ).get(id, userId) as (Transaction & { imported_pending: number }) | undefined;
       if (!transaction) return null;
 
       // The owner predicate also scopes linked names. Do not expose another owner's
@@ -55,6 +58,7 @@ export class TransactionDetailRepository {
         }
       >;
 
+      const importedTransferLink = findImportedTransferLink(id, userId);
       return {
         id: transaction.id,
         userId: transaction.user_id,
@@ -63,7 +67,11 @@ export class TransactionDetailRepository {
         type: transaction.type,
         createdAt: transaction.created_at ?? null,
         correction: { available: false, reason: 'NO_AUDITED_CORRECTION_FLOW' },
-        importedTransferLink: findImportedTransferLink(id, userId),
+        importedTransferLink,
+        ...(transaction.imported_pending &&
+          importedTransferLink.state !== 'linked' && {
+            importedTransferPending: true as const,
+          }),
         lines: lines.map((line) => ({
           ...line,
           envelopeActive: line.envelopeActive === null ? null : Boolean(line.envelopeActive),
