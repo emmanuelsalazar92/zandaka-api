@@ -2,11 +2,13 @@ import { Request, Response } from 'express';
 import { TransactionService } from '../services/transaction.service';
 import {
   confirmImportedTransferLink,
+  findImportedTransferCandidates,
   ImportedTransferLinkError,
   unlinkImportedTransferLink,
 } from '../repositories/imported-transfer-link.repo';
 import {
   confirmImportedTransferLinkSchema,
+  getImportedTransferCandidatesSchema,
   getTransactionDetailSchema,
   getTransactionsSchema,
   unlinkImportedTransferLinkSchema,
@@ -20,11 +22,22 @@ function sendLinkResult(res: Response, action: () => unknown) {
     return res.json(action());
   } catch (error) {
     if (error instanceof ImportedTransferLinkError) throw error;
-    throw { code: 'INTERNAL_ERROR', message: 'Could not update the imported transfer link' };
+    throw {
+      code: 'INTERNAL_ERROR',
+      message: 'Could not process the imported transfer link request',
+    };
   }
 }
 
 export class TransactionController {
+  static importedTransferCandidates(req: Request, res: Response) {
+    const { params, query } = getImportedTransferCandidatesSchema.parse({
+      params: req.params,
+      query: req.query,
+    });
+    return sendLinkResult(res, () => findImportedTransferCandidates(params.id, query));
+  }
+
   static confirmImportedTransfer(req: Request, res: Response) {
     const { body } = confirmImportedTransferLinkSchema.parse({ body: req.body });
     return sendLinkResult(res, () => confirmImportedTransferLink(body));

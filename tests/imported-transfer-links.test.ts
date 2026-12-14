@@ -388,6 +388,83 @@ test('project evidence is preserved and excluded during an active transfer link'
   assert.equal(existing()[0].eligible, true);
 });
 
+test('candidate reads match exact owned legs, sort ties and page without creating a link', async () => {
+  const candidateRequest = (id: number, query = 'userId=1') =>
+    request(`/${id}/imported-transfer-candidates?${query}`);
+  assert.equal((await candidateRequest(1)).status, 503);
+  installImportedTransferLinks(db);
+  db.exec(`
+    WITH RECURSIVE numbers(id) AS (VALUES (41) UNION ALL SELECT id+1 FROM numbers WHERE id<51)
+    INSERT INTO transactions(id,user_id,date,description,type)
+      SELECT id,1,'2026-11-19','Synthetic ref T' || id,'INCOME' FROM numbers;
+    INSERT INTO transaction_line(transaction_id,account_id,envelope_id,amount)
+      SELECT id,2,2,500 FROM transactions WHERE id BETWEEN 41 AND 51;
+    INSERT INTO transactions(id,user_id,date,description,type) VALUES
+      (52,1,'2026-11-29','Outside default','INCOME'),(53,1,'2026-11-19','Malformed amount','INCOME');
+    INSERT INTO transaction_line(transaction_id,account_id,envelope_id,amount) VALUES
+      (52,2,2,500),(53,2,2,'not-an-amount');
+  `);
+  const original = ledger();
+  const changes = db.prepare('SELECT total_changes() AS count').get();
+  const first = await candidateRequest(1);
+  assert.equal(first.status, 200);
+  assert.equal(first.cache, 'no-store');
+  assert.equal(first.body.anchor.accountName, 'Source');
+  assert.deepEqual(
+    first.body.items.map(({ id }: { id: number }) => id),
+    [2, 41, 42, 43, 44, 45, 46, 47, 48, 49],
+  );
+  assert.equal(first.body.hasNext, true);
+  assert.deepEqual(
+    (await candidateRequest(1, 'userId=1&page=2')).body.items.map(({ id }: { id: number }) => id),
+    [50, 51, 3],
+  );
+  assert.deepEqual((await candidateRequest(1, 'userId=1&days=0')).body.items, []);
+  assert.equal((await candidateRequest(1, 'userId=1&days=15&q=Outside')).body.items[0].id, 52);
+  assert.equal((await candidateRequest(1, 'userId=1&q=T46')).body.items[0].id, 46);
+  assert.equal(
+    (await candidateRequest(1, 'userId=1&q=49')).body.items[0].categoryName,
+    'Synthetic category',
+  );
+  assert.equal((await candidateRequest(1, 'userId=1&days=31')).status, 400);
+  assert.equal((await candidateRequest(1, 'userId=1&page=101')).status, 400);
+  assert.deepEqual((await candidateRequest(7)).body, (await candidateRequest(999)).body);
+  assert.equal((await candidateRequest(10)).status, 400);
+  assert.deepEqual(ledger(), original);
+  assert.deepEqual(links(), []);
+  assert.deepEqual(db.prepare('SELECT total_changes() AS count').get(), changes);
+
+  const { installBudgetPlans } = await import('../src/db/budget-plan');
+  installBudgetPlans(db);
+  db.exec(`
+    CREATE TABLE budget_income_reserve (
+      plan_id TEXT PRIMARY KEY NOT NULL REFERENCES budget_plan(id) ON DELETE CASCADE,
+      revision INTEGER NOT NULL CHECK(revision > 0),
+      annotations_json TEXT NOT NULL
+    );
+    INSERT INTO budget_plan (id,user_id,month,document_json,revision,status)
+      VALUES ('synthetic-evidence',1,'2026-11','{}',1,'draft');
+    INSERT INTO budget_income_reserve (plan_id,revision,annotations_json)
+      SELECT 'synthetic-evidence',1,json_array(json_object('origin',json_object('lineId',id)))
+      FROM transaction_line WHERE transaction_id=3;
+  `);
+  assert.deepEqual((await candidateRequest(1, 'userId=1&q=Second')).body.items, []);
+  assert.equal((await candidateRequest(3)).status, 409);
+  assert.equal((await confirm(1, 3)).status, 409);
+
+  const otherSession = await confirm(14, 2);
+  assert.equal(otherSession.status, 200);
+  assert.equal((await candidateRequest(2)).status, 409);
+  assert.equal((await confirm()).status, 409);
+  assert.deepEqual((await candidateRequest(1, 'userId=1&q=B500')).body.items, []);
+  assert.equal((await unlink(otherSession.body.id)).status, 200);
+  assert.equal(
+    (await candidateRequest(14, 'userId=1&q=B500')).body.items[0].previousLinkId,
+    otherSession.body.id,
+  );
+  assert.equal((await candidateRequest(2, 'userId=1&q=14')).body.items[0].id, 14);
+});
+
 after(async () => {
   if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   if (db) db.close();

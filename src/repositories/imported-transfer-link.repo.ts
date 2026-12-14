@@ -1,7 +1,8 @@
 import db from '../db/db';
 import { importedTransferLinksReady } from '../db/imported-transfer-link';
 import { tryDecimalInput } from '../utils/money';
-import { hasBudgetEvidence } from './imported-transfer-budget-evidence';
+import { importedTransferCounterpart } from '../db/transaction-classification';
+import { budgetEvidencePredicate, hasBudgetEvidence } from './imported-transfer-budget-evidence';
 
 interface SideLine {
   lineId: number;
@@ -10,6 +11,8 @@ interface SideLine {
   currency: 'CRC' | 'USD' | null;
   amount: number | string;
   source_amount_text?: string | null;
+  accountName: string | null;
+  categoryName: string | null;
 }
 
 interface Movement {
@@ -59,7 +62,8 @@ function findMovement(id: number, userId: number) {
     .prepare(
       `
       SELECT tl.*, tl.id AS lineId, tl.account_id AS accountId, tl.envelope_id AS envelopeId,
-             CASE WHEN c.id IS NOT NULL THEN a.currency END AS currency
+             CASE WHEN c.id IS NOT NULL THEN a.currency END AS currency,
+             a.name AS accountName, c.name AS categoryName
       FROM transaction_line tl
       LEFT JOIN account a ON a.id = tl.account_id AND a.user_id = ?
       LEFT JOIN account_envelope ae ON ae.id = tl.envelope_id AND ae.account_id = a.id
@@ -87,6 +91,8 @@ function findMovement(id: number, userId: number) {
       currency: line.currency,
       amount,
       sourceAmountText: line.source_amount_text ?? null,
+      accountName: line.accountName,
+      categoryName: line.categoryName,
     },
   };
 }
@@ -144,6 +150,90 @@ export function findImportedTransferLink(movementId: number, userId: number) {
 
   if (!row) return { state: 'none' as const };
   return linkView(row, userId) ?? { state: 'unavailable' as const };
+}
+
+export function findImportedTransferCandidates(
+  movementId: number,
+  options: { userId: number; days: number; page: number; q: string },
+) {
+  return db.transaction(() => {
+    requireStorage();
+    const record = findMovement(movementId, options.userId);
+    if (!record) throw new ImportedTransferLinkError('NOT_FOUND', 'Transaction not found');
+    const anchor = record.side;
+    const isOutflow = anchor?.type === 'EXPENSE' && anchor.amount < 0;
+    if (!anchor || (!isOutflow && !(anchor.type === 'INCOME' && anchor.amount > 0))) {
+      throw new ImportedTransferLinkError(
+        'VALIDATION_ERROR',
+        'Transaction cannot be matched as a transfer',
+      );
+    }
+
+    const counterpart = importedTransferCounterpart(db);
+    const budgetEvidence = budgetEvidencePredicate(db, 't.id', 'tl.id');
+    const existing = db
+      .prepare(
+        `
+      SELECT 1 FROM transactions t JOIN transaction_line tl ON tl.transaction_id = t.id
+      WHERE t.id = @movementId AND t.user_id = @userId
+        AND ((${counterpart}) IS NOT NULL OR (${budgetEvidence}))
+    `,
+      )
+      .get({ movementId, userId: options.userId });
+    if (existing) throw new ImportedTransferLinkError('CONFLICT', 'Transaction is already in use');
+
+    const pageSize = 10;
+    const outflow = isOutflow ? '@movementId' : 't.id';
+    const inflow = isOutflow ? 't.id' : '@movementId';
+    const rows = db
+      .prepare(
+        `
+      SELECT t.id, t.date, COALESCE(t.description, '') AS description, t.type,
+        tl.id AS lineId, tl.account_id AS accountId, tl.envelope_id AS envelopeId,
+        a.name AS accountName, c.name AS categoryName, a.currency, @amount AS amount,
+        (SELECT l.id FROM imported_transfer_link l WHERE l.user_id = @userId
+          AND l.outflow_id = ${outflow} AND l.inflow_id = ${inflow} AND l.unlinked_at IS NOT NULL
+          ORDER BY l.id DESC LIMIT 1) AS previousLinkId
+      FROM transactions t
+      JOIN transaction_line tl ON tl.transaction_id = t.id
+      JOIN account a ON a.id = tl.account_id AND a.user_id = t.user_id
+      JOIN account_envelope ae ON ae.id = tl.envelope_id AND ae.account_id = a.id
+      JOIN category c ON c.id = ae.category_id AND c.user_id = t.user_id
+      WHERE t.user_id = @userId AND t.type = @type
+        AND t.date >= date(@day, @start) AND t.date < date(@day, @end, '+1 day')
+        AND a.id <> @accountId AND a.currency = @currency
+        AND money_try_amount(tl.amount, a.currency) = @amount
+        AND NOT EXISTS (
+          SELECT 1 FROM transaction_line another WHERE another.transaction_id = t.id AND another.id <> tl.id
+        )
+        AND (${counterpart}) IS NULL AND NOT (${budgetEvidence})
+        AND (@q = '' OR instr(lower(COALESCE(t.description, '')), lower(@q)) > 0 OR CAST(t.id AS TEXT) = @q)
+      ORDER BY abs(julianday(date(t.date)) - julianday(date(@day))), t.date, t.id
+      LIMIT @limit OFFSET @offset
+    `,
+      )
+      .all({
+        movementId,
+        userId: options.userId,
+        type: isOutflow ? 'INCOME' : 'EXPENSE',
+        day: anchor.date,
+        start: `-${options.days} days`,
+        end: `+${options.days} days`,
+        accountId: anchor.accountId,
+        currency: anchor.currency,
+        amount: -anchor.amount,
+        q: options.q,
+        limit: pageSize + 1,
+        offset: (options.page - 1) * pageSize,
+      });
+    return {
+      anchor,
+      items: rows.slice(0, pageSize),
+      page: options.page,
+      pageSize,
+      hasNext: options.page < 100 && rows.length > pageSize,
+    };
+  })();
 }
 
 export function confirmImportedTransferLink(request: LinkRequest) {

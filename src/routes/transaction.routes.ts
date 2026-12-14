@@ -4,12 +4,19 @@ import { validate } from '../middlewares/validator.middleware';
 import {
   confirmImportedTransferLinkSchema,
   createTransactionSchema,
+  getImportedTransferCandidatesSchema,
   getTransactionsSchema,
   getTransactionDetailSchema,
   unlinkImportedTransferLinkSchema,
 } from '../validators/transaction.validator';
 
 const router = Router();
+
+router.get(
+  '/:id/imported-transfer-candidates',
+  validate(getImportedTransferCandidatesSchema),
+  TransactionController.importedTransferCandidates,
+);
 
 router.post(
   '/imported-transfer-links',

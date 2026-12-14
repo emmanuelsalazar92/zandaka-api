@@ -2,6 +2,26 @@ import { z } from 'zod';
 
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
 const importedTransferId = z.number().int().positive();
+const importedTransferPathId = z
+  .string()
+  .regex(/^[1-9]\d*$/)
+  .transform(Number)
+  .pipe(importedTransferId);
+
+export const getImportedTransferCandidatesSchema = z.object({
+  params: z.object({ id: importedTransferPathId }),
+  query: z.strictObject({
+    userId: importedTransferPathId,
+    days: z
+      .string()
+      .regex(/^\d{1,2}$/)
+      .transform(Number)
+      .pipe(z.number().int().min(0).max(30))
+      .default(5),
+    page: importedTransferPathId.pipe(z.number().max(100)).default(1),
+    q: z.string().trim().max(100).default(''),
+  }),
+});
 
 export const confirmImportedTransferLinkSchema = z.object({
   body: z.strictObject({
@@ -14,11 +34,7 @@ export const confirmImportedTransferLinkSchema = z.object({
 
 export const unlinkImportedTransferLinkSchema = z.object({
   params: z.object({
-    linkId: z
-      .string()
-      .regex(/^[1-9]\d*$/)
-      .transform(Number)
-      .pipe(importedTransferId),
+    linkId: importedTransferPathId,
   }),
   body: z.strictObject({ userId: importedTransferId }),
 });
