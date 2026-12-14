@@ -78,9 +78,17 @@ async function request(route: string, data?: object) {
   };
 }
 
-async function getApi(route: string) {
-  const response = await fetch(baseUrl.replace('/api/transactions', '/api') + route);
-  assert.equal(response.status, 200);
+async function getApi(route: string, body?: object) {
+  const response = await fetch(
+    baseUrl.replace('/api/transactions', '/api') + route,
+    body && {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  );
+  assert.equal(response.status, body ? 201 : 200);
+  if (response.headers.get('content-type')?.includes('text/html')) return response.text();
   return (await response.json()) as any;
 }
 const confirm = (outflowId = 1, inflowId = 2, previousLinkId?: number) =>
@@ -304,6 +312,10 @@ test('operating views exclude each leg on its own accounting date, with cutoff b
     reconciliation.computeCalculatedBalance(2, '2026-02-01'),
   ];
   const balanceReports = await getApi('/reports/account-balances');
+  const reportParameters = { user_id: 1, report_month: '2026-01', usd_to_crc_rate: 500 };
+  const savedReport = await getApi('/reports/generate', reportParameters);
+  const htmlRoute = `/reports/${savedReport.data.id}/html`;
+  const originalHtml = await getApi(htmlRoute);
   const before = ledger();
   assert.deepEqual(balances(), [1000, 0, 500]);
   assert.equal((await monthly('2026-01'))[0].total, -500);
@@ -331,6 +343,10 @@ test('operating views exclude each leg on its own accounting date, with cutoff b
   );
   assert.deepEqual(balances(), [1000, 0, 500]);
   assert.deepEqual(await getApi('/reports/account-balances'), balanceReports);
+  assert.equal(await getApi(htmlRoute), originalHtml);
+  const nextReport = await getApi('/reports/generate', reportParameters);
+  assert.equal(nextReport.data.total_crc, savedReport.data.total_crc);
+  assert.equal(nextReport.data.total_usd, savedReport.data.total_usd);
   assert.equal((await unlink(confirmed.body.id)).status, 200);
   assert.equal((await monthly('2026-01'))[0].total, -500);
   assert.equal((await history('2026-02', 'INCOME'))[0].id, 22);
