@@ -138,3 +138,11 @@ El instalador es aditivo y repetible. Valida tabla, índices, disparadores y cla
 Ejecutar el mismo instalador con la imagen API que incluye ZA-151. Ahora verifica y prepara `imported_transfer_link` e `imported_transfer_import` en una sola operación. Conservar ambas tablas y sus registros al revertir imágenes. La primera acredita el vínculo y la segunda permite recuperar el ID de una importación marcada aunque se pierda la respuesta.
 
 Las imágenes Web y API deben incluir ZA-151 juntas. Con datos sintéticos, verificar consulta de candidatos, importación marcada, recuperación del recibo con el mismo UUID y confirmación posterior en Movimientos. Registrar la preparación de ambas tablas antes de promover e identificar quién la ejecutó. El worker actual carece de esta preparación.
+
+### ZA-152 · Verificación del bloque de transferencias
+
+1. Registrar los digests de ambas imágenes candidatas del bloque ZA-148 a ZA-152 y los digests del par anterior. Confirmar que las dos imágenes candidatas incluyen el contrato de importación de ZA-151.
+2. Identificar la base real de testing y obtener un respaldo consistente según la sección 2. Registrar su ubicación, resultado de `PRAGMA integrity_check` y cualquier incidencia previa de claves foráneas.
+3. Ejecutar el instalador actualizado de ZA-151 con la imagen candidata de API. Verificar las definiciones de `imported_transfer_link` e `imported_transfer_import`, la integridad y las claves foráneas de las dos tablas. Conservar los movimientos existentes y dejar constancia de la preparación efectiva antes de promover las imágenes.
+4. Promover el par y comprobar salud, consulta de detalles y acceso al importador. Ejecutar las pruebas de escritura con la base sintética reproducible que describe el contrato. [Validación de ZA-152](imported-transfer-links.md#validación-reproducible--za-152).
+5. Para revertir el despliegue, promover el par previo registrado y comprobar salud. Conservar ambas tablas auxiliares, los vínculos y los recibos. Restaurar el respaldo solo tras evaluar qué escrituras posteriores se perderían y autorizar expresamente la restauración.

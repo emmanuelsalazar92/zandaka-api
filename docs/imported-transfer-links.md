@@ -44,3 +44,26 @@ El lote guarda la fila marcada y su recibo en una sola transacción SQLite. El i
 - La pestaña conserva solo las filas marcadas y los identificadores de sus recibos al recargar. Incluye los datos procesados de esas filas para repetir exactamente una petición perdida. Los borradores sin enviar se pueden quitar. Las filas ordinarias mantienen el diario de ZA-96.
 
 La imagen API que incluya ZA-151 prepara `imported_transfer_import` junto con `imported_transfer_link` usando el instalador de ZA-148 actualizado. Se conserva la evidencia previa y el libro original. Consultar la [guía de despliegue](deploy-testing.md).
+
+## Validación reproducible · ZA-152
+
+La prueba de integración usa Next.js y la API real, con una base SQLite nueva en el directorio temporal del sistema. El servidor de prueba acepta conexiones de loopback en el puerto 3312 y prepara por sí mismo ambas tablas. Playwright inicia Web en el puerto 3313. La prueba confirma que el proxy apunta al servidor sintético antes de enviar escrituras.
+
+Instalar las dependencias de ambos repositorios con Node 26 y `npm ci`. Desde el checkout de Web, configurar la ruta del checkout de API, compilar con la URL local de la fixture y ejecutar Playwright. Chromium debe estar disponible para Playwright y para la generación de PDF de Puppeteer. Si ya existe un Chromium compatible para Puppeteer, su ruta se puede indicar con `PUPPETEER_EXECUTABLE_PATH`.
+
+```powershell
+$env:ZANDAKA_TRANSFER_QA_API = (Resolve-Path 'RUTA_AL_CHECKOUT_API').Path
+$env:API_INTERNAL_URL = 'http://127.0.0.1:3312'
+npm run build
+npx playwright test -c playwright.transfer-acceptance.config.ts
+```
+
+| Escenario                                              | Comprobación                                                                                                                                                                                                                      |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Grupo Mutual primero y BAC después, en meses distintos | De 1 500 y 0 a 1 000 y 500. Gasto operativo de enero en cero tras vincular. El abono queda fuera de enero y entra en el saldo del 1 de febrero.                                                                                   |
+| BAC primero y Grupo Mutual después                     | Dos candidatos exactos. El cargo de 501 CRC y el débito de 500 USD quedan fuera. La prueba interrumpe las respuestas de importación y confirmación después de que la API escribe, y comprueba los reintentos con el mismo cuerpo. |
+| Ambos recorridos                                       | Confirmación desde el recibo y reconfirmación desde Historial. Desvincular recupera la clasificación original. Reimportar cada banco abre el movimiento existente. Se comparan conteos y saldos de conciliación.                  |
+| Reporte histórico                                      | Se guarda una versión antes de importar. Se cotejan su JSON y HTML. Para enero se compara también el PDF servido de esa misma versión, excluyendo las marcas de tiempo del renderizador.                                          |
+| Accesibilidad y alcance                                | 390 px, claro, oscuro y foco de teclado. Se comprueba el acceso de otro perfil y el límite de rango de la consulta.                                                                                                               |
+
+La matriz de regresión de `tests/imported-transfer-links.test.ts` cubre además reintentos concurrentes del importador, permisos, reversión de escrituras y los índices de ambos extremos del vínculo.
