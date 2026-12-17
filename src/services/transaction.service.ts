@@ -221,6 +221,8 @@ export class TransactionService {
       date: string;
       description: string;
       type: Transaction['type'];
+      importedTransferCounterpartId?: number;
+      importedTransferPending?: true;
       accountId: number | null;
       accountName: string | null;
       accountCurrency: string | null;
@@ -258,6 +260,10 @@ export class TransactionService {
         date: transaction.date,
         description: transaction.description,
         type: transaction.type,
+        ...(transaction.imported_transfer_counterpart_id !== undefined && {
+          importedTransferCounterpartId: transaction.imported_transfer_counterpart_id,
+        }),
+        ...(transaction.imported_transfer_pending && { importedTransferPending: true as const }),
         accountId: primaryLine?.account_id ?? null,
         accountName: primaryLine?.account_name ?? null,
         accountCurrency: primaryLine?.account_currency ?? null,

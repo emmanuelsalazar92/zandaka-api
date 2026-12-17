@@ -1,6 +1,43 @@
 import { z } from 'zod';
 
 const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+const importedTransferId = z.number().int().positive();
+const importedTransferPathId = z
+  .string()
+  .regex(/^[1-9]\d*$/)
+  .transform(Number)
+  .pipe(importedTransferId);
+
+export const getImportedTransferCandidatesSchema = z.object({
+  params: z.object({ id: importedTransferPathId }),
+  query: z.strictObject({
+    userId: importedTransferPathId,
+    days: z
+      .string()
+      .regex(/^\d{1,2}$/)
+      .transform(Number)
+      .pipe(z.number().int().min(0).max(30))
+      .default(5),
+    page: importedTransferPathId.pipe(z.number().max(100)).default(1),
+    q: z.string().trim().max(100).default(''),
+  }),
+});
+
+export const confirmImportedTransferLinkSchema = z.object({
+  body: z.strictObject({
+    userId: importedTransferId,
+    outflowId: importedTransferId,
+    inflowId: importedTransferId,
+    previousLinkId: importedTransferId.nullish(),
+  }),
+});
+
+export const unlinkImportedTransferLinkSchema = z.object({
+  params: z.object({
+    linkId: importedTransferPathId,
+  }),
+  body: z.strictObject({ userId: importedTransferId }),
+});
 
 const numberFromQuery = (value: unknown) => {
   if (typeof value === 'string' && value.trim() !== '') {
@@ -16,6 +53,39 @@ const dateString = z
     const parsed = new Date(`${value}T00:00:00Z`);
     return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
   }, 'Invalid date format');
+
+const draftImportFields = {
+  userId: importedTransferId,
+  accountId: importedTransferId,
+  envelopeId: importedTransferId,
+  currency: z.enum(['CRC', 'USD']),
+  date: dateString,
+};
+const draftImportAmount = (type: 'INCOME' | 'EXPENSE') =>
+  z.strictObject({
+    ...draftImportFields,
+    type: z.literal(type),
+    amount: type === 'INCOME' ? z.number().positive() : z.number().negative(),
+  });
+const debitImport = draftImportAmount('EXPENSE');
+const creditImport = draftImportAmount('INCOME');
+export const previewTransferImportSchema = z.object({
+  body: z.discriminatedUnion('type', [debitImport, creditImport]),
+});
+const transferImportFields = {
+  requestId: z.uuidv4(),
+  bankFormat: z.enum(['grupo-mutual', 'bac-credomatic']),
+  description: z.string().min(1).max(1000),
+  sourceReference: z.string().min(1).max(200).optional(),
+  sourceAmountText: z.string().max(200).optional(),
+  allowSimilar: z.boolean().optional(),
+};
+export const postTransferImportSchema = z.object({
+  body: z.discriminatedUnion('type', [
+    debitImport.extend(transferImportFields),
+    creditImport.extend(transferImportFields),
+  ]),
+});
 
 export const createTransactionSchema = z.object({
   body: z.object({

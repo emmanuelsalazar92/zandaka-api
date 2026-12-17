@@ -123,7 +123,7 @@ ZA-117 y ZA-118 usan esas mismas tablas auxiliares. Para verificar el PDF de Pro
 
 ## ZA-120 · Preparar los vínculos de inicio de mes
 
-**Preparación pendiente en testing al cerrar la implementación.** El bloque requiere imágenes compatibles de web y API, las tablas de ZA-90 y ZA-97 y la tabla auxiliar `budget_month_start`. El perfil SSH existente no verifica ni prepara esta última. Confirmar quién la prepara antes de promover el bloque.
+**Preparada en testing el 27 de noviembre de 2026.** El bloque requiere imágenes compatibles de web y API, las tablas de ZA-90 y ZA-97 y la tabla auxiliar `budget_month_start`. El perfil SSH existente no verifica ni prepara esta última. Confirmar el esquema si cambia el archivo o su montaje.
 
 Verificar el montaje de testing, crear y comprobar un respaldo consistente de SQLite y ejecutar desde la nueva imagen de API `node dist/scripts/enable-budget-month-start.js --db <ruta-real-existente-dentro-del-contenedor>`. Sustituir el marcador por la ruta verificada. El instalador es transaccional, valida el esquema y crea solo la tabla auxiliar. Después, comprobar integridad y claves foráneas, y registrar el respaldo y la preparación efectiva. La copia de auditoría de producción queda fuera de este procedimiento.
 
@@ -131,7 +131,7 @@ Comprobar `GET /api/budget-plans/:id/month-start` con un plan del entorno antes 
 
 ## ZA-122 · Preparar el catálogo y los vínculos de suscripciones
 
-**Preparación pendiente en testing.** El bloque requiere las imágenes compatibles de Web y API, la tabla existente `budget_plan` y dos tablas auxiliares nuevas, `subscription_definition` y `subscription_charge`. El perfil de despliegue existente tampoco acredita estas tablas.
+**Preparadas en testing el 27 de noviembre de 2026.** El bloque requiere las imágenes compatibles de Web y API, la tabla existente `budget_plan` y dos tablas auxiliares nuevas, `subscription_definition` y `subscription_charge`. El perfil de despliegue existente tampoco acredita estas tablas.
 
 Identificar el volumen de testing, verificar un respaldo consistente de SQLite y ejecutar con la nueva imagen API `node dist/scripts/enable-budget-subscriptions.js --db <ruta-real-existente-dentro-del-contenedor>`. Sustituir el marcador por la ruta verificada. El script instala y valida ambas tablas en una transacción y verifica sus referencias. La preparación agrega almacenamiento y conserva las líneas, saldos, snapshots y planes históricos. Usar la base real de testing identificada en la entrega. La copia de auditoría de producción queda fuera del procedimiento.
 
@@ -150,3 +150,29 @@ El diagnóstico de solo lectura usa el esquema existente. Mantener la ruta detal
 ## ZA-127 · Monitor independiente
 
 El monitor usa Web y liveness a través de la LAN desde otro equipo autorizado. Se opera por separado del deploy de imágenes y usa la red y el esquema existentes. Confirmar el alcance real e instalarlo conforme a la [guía operativa](health-monitor.md).
+
+## ZA-148 · Preparar vínculos de transferencias importadas
+
+La API de ZA-148 requiere una tabla auxiliar `imported_transfer_link` para confirmar y desvincular movimientos. Prepararla explícitamente antes de promover la imagen. El arranque y el worker SSH vigente no realizan esta preparación. Registrar el responsable, la preparación efectiva y su evidencia al planificar el bloque.
+
+Verificar el volumen y el archivo real de testing, obtener un respaldo consistente y comprobar su integridad según esta guía. Con la imagen API candidata y el volumen de testing montado, sustituir el marcador por la ruta interna verificada al archivo existente.
+
+```sh
+node dist/scripts/enable-imported-transfer-links.js --db /RUTA_INTERNA_REAL_DE_TESTING.db
+```
+
+El instalador es aditivo y repetible. Valida tabla, índices, disparadores y claves foráneas. Verificar y registrar código de retorno, integridad y preservación de las transacciones y líneas existentes. Tras promover, comprobar el campo `importedTransferLink` mediante una consulta en testing y verificar confirmación, reintento y desvinculación sobre un libro sintético. Si hay que revertir las imágenes, conservar la tabla y su historial. Consultar el [contrato de ZA-148](imported-transfer-links.md).
+
+### ZA-151 · Recibos de transferencias importadas
+
+Ejecutar el mismo instalador con la imagen API que incluye ZA-151. Ahora verifica y prepara `imported_transfer_link` e `imported_transfer_import` en una sola operación. Conservar ambas tablas y sus registros al revertir imágenes. La primera acredita el vínculo y la segunda permite recuperar el ID de una importación marcada aunque se pierda la respuesta.
+
+Las imágenes Web y API deben incluir ZA-151 juntas. Con datos sintéticos, verificar consulta de candidatos, importación marcada, recuperación del recibo con el mismo UUID y confirmación posterior en Movimientos. Registrar la preparación de ambas tablas antes de promover e identificar quién la ejecutó. El worker actual carece de esta preparación.
+
+### ZA-152 · Verificación del bloque de transferencias
+
+1. Registrar los digests de ambas imágenes candidatas del bloque ZA-148 a ZA-152 y los digests del par anterior. Confirmar que las dos imágenes candidatas incluyen el contrato de importación de ZA-151.
+2. Identificar la base real de testing y obtener un respaldo consistente según la sección 2. Registrar su ubicación, resultado de `PRAGMA integrity_check` y cualquier incidencia previa de claves foráneas.
+3. Ejecutar el instalador actualizado de ZA-151 con la imagen candidata de API. Verificar las definiciones de `imported_transfer_link` e `imported_transfer_import`, la integridad y las claves foráneas de las dos tablas. Conservar los movimientos existentes y dejar constancia de la preparación efectiva antes de promover las imágenes.
+4. Promover el par y comprobar salud, consulta de detalles y acceso al importador. Ejecutar las pruebas de escritura con la base sintética reproducible que describe el contrato. [Validación de ZA-152](imported-transfer-links.md#validación-reproducible--za-152).
+5. Para revertir el despliegue, promover el par previo registrado y comprobar salud. Conservar ambas tablas auxiliares, los vínculos y los recibos. Restaurar el respaldo solo tras evaluar qué escrituras posteriores se perderían y autorizar expresamente la restauración.
