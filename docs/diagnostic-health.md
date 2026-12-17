@@ -13,7 +13,13 @@ El informe omite rutas, URLs, excepciones, SQL, credenciales, IDs de registros, 
 
 ## Acceso y despliegue
 
-La ruta detallada está apagada por defecto y responde 404. Habilitar `ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK=true` solo tras comprobar que tanto el puerto directo de la API como el proxy que publica `/api` están restringidos a operadores mediante la red o el control de acceso del entorno. La variable hace explícita esa condición y no autentica solicitudes. Conservar la ruta apagada en entornos de acceso público. Verificar el 404 desde el punto público si existe y el 200 desde el acceso operativo cuando se habilite. Para desactivar, retirar la variable o fijarla en `false` y reiniciar la API.
+La ruta detallada arranca desactivada y responde 404. Para habilitarla en testing, montar un archivo de acceso de solo lectura, legible por el usuario efectivo de la API. Configurar `ZANDAKA_DIAGNOSTICS_ACCESS_FILE` con su ruta dentro del contenedor y `ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED=true`. Mantener `ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK` sin definir para que el diagnóstico de una imagen anterior permanezca apagado si hay una reversión.
+
+El archivo JSON es una lista de objetos con `tokenSha256` y `role`. Generar un token por operador con `randomBytes(32).toString('base64url')` de `node:crypto` y guardar su SHA-256 hexadecimal en minúsculas como `tokenSha256`, junto al rol `operator`. El rol `viewer` permite verificar la denegación de una identidad conocida. Entregar cada token por un canal privado. Para revocar el acceso, retirar su entrada y reiniciar la API, que carga el archivo al arrancar.
+
+La API valida `Authorization: Bearer` en cada consulta. Devuelve 401 si la credencial falta o es inválida, 403 si el rol no permite acceso, 503 si el archivo falta o es inválido, y 200 con el informe para operadores. Mantener el puerto directo dentro de Docker. Usar HTTPS para el acceso desde el navegador y una conexión local controlada o cifrada para la comprobación directa. Next.js reenvía la cabecera de cada cliente y la consola solo conserva el token en memoria durante el acceso.
+
+Verificar 401, 403 y 200 tanto por la API directa como por el proxy. Confirmar además el 200 sin credenciales en `/api/health`. Para desactivar el diagnóstico, retirar el indicador de activación o fijarlo en `false` y reiniciar la API.
 
 ZA-125 usa el esquema existente. La activación no requiere una preparación de SQLite, cambios al worker de despliegue ni una imagen web nueva.
 
