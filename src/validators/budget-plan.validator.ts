@@ -59,6 +59,7 @@ export const planDocumentSchema = z
             iva: numberText,
             roundUsd: z.enum(['up', 'none']),
             targetEnvelopeId: id.nullable(),
+            subscriptionSource: z.object({ id: z.guid(), revision: id }).strict().optional(),
           })
           .strict(),
       )
@@ -79,6 +80,12 @@ export const planDocumentSchema = z
         message: 'One source envelope per account is required',
       });
     doc.lines.forEach((line, index) => {
+      if (line.subscriptionSource && line.kind !== 'subscription')
+        ctx.addIssue({
+          code: 'custom',
+          path: ['lines', index, 'subscriptionSource'],
+          message: 'Only subscription lines have a catalog source',
+        });
       if (line.kind !== 'percent' && line.amount && (line.amount.split('.')[1]?.length ?? 0) > 2)
         ctx.addIssue({
           code: 'custom',
@@ -121,5 +128,16 @@ export const listPlansSchema = z.object({
     userId: z.coerce.number().int().positive().safe(),
     page: z.coerce.number().int().min(1).max(100000).default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  }),
+});
+const stepKey = z.union([
+  z.literal('fx'),
+  z.templateLiteral(['payment:', z.guid()]),
+  z.string().regex(/^transfer:[1-9][0-9]{0,15}$/),
+]);
+export const linkMonthStartSchema = planActionSchema.extend({
+  body: planActionSchema.shape.body.extend({
+    step: stepKey,
+    movementIds: z.array(id).min(1).max(2),
   }),
 });

@@ -2,9 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import db from '../db/db';
 import { moneyStatement } from '../db/money-statement';
 import { budgetPlansReady } from '../db/budget-plan';
+import { advanceMonthStartEvidence } from '../db/budget-month-start';
 import { BudgetPlanDocument, calculateBudgetPlan } from '../utils/budget-plan';
 import { assertMoney, decimal, decimalNumber } from '../utils/money';
 import { TransferService } from './transfer.service';
+import { budgetPlanTracking } from './budget-plan-tracking';
+import { budgetPlanClose } from './budget-plan-close';
 
 type Row = {
   id: string;
@@ -32,6 +35,14 @@ const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(valu
 const conflict = (message: string) => {
   throw { code: 'CONFLICT', message };
 };
+function parseReceipt(raw: string | null): unknown {
+  if (raw === null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
 const accountingDate = () => {
   const parts = new Intl.DateTimeFormat('en', {
     timeZone: 'America/Costa_Rica',
@@ -71,7 +82,7 @@ export class BudgetPlanService {
       status: row.status,
       document,
       calculation: calculateBudgetPlan(document),
-      receipt: row.receipt_json ? (JSON.parse(row.receipt_json) as unknown) : null,
+      receipt: parseReceipt(row.receipt_json),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -94,6 +105,12 @@ export class BudgetPlanService {
   }
   get(id: string, userId: number) {
     return this.view(this.owned(id, userId));
+  }
+  tracking(id: string, userId: number) {
+    return db.transaction(() => budgetPlanTracking(this.get(id, userId)))();
+  }
+  closeReview(id: string, userId: number) {
+    return db.transaction(() => budgetPlanClose(this.get(id, userId), accountingDate()))();
   }
   previousAssignments(id: string, userId: number) {
     const current = this.owned(id, userId),
@@ -226,6 +243,7 @@ export class BudgetPlanService {
         db.prepare(
           'UPDATE budget_plan SET status=?,revision=revision+1,last_write_hash=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?',
         ).run(status, id);
+        if (status === 'finalized') advanceMonthStartEvidence(db, id, revision);
         return this.get(id, userId);
       })
       .immediate();
@@ -354,6 +372,7 @@ export class BudgetPlanService {
         db.prepare(
           "UPDATE budget_plan SET status='funded',revision=revision+1,fund_hash=?,receipt_json=?,last_write_hash=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",
         ).run(fundHash, JSON.stringify(receipt), id);
+        advanceMonthStartEvidence(db, id, revision);
         return this.get(id, userId);
       })
       .immediate();

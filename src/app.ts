@@ -4,6 +4,7 @@ import swaggerUi from 'swagger-ui-express';
 import { errorHandler } from './middlewares/errorHandler';
 import { measureRouter } from './performance';
 import { swaggerSpec } from './config/swagger';
+import { diagnosticHealth } from './services/diagnostic-health';
 
 // Routes
 import institutionRoutes from './routes/institution.routes';
@@ -90,6 +91,12 @@ export function createApp(): Express {
   app.get(['/health', '/api/health'], (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
+  if (process.env.ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK === 'true') {
+    app.get('/api/diagnostics/health', async (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await diagnosticHealth());
+    });
+  }
 
   // API Routes
   app.use('/api/institutions', measureRouter('/api/institutions'), institutionRoutes);
