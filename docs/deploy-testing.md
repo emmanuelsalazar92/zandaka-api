@@ -145,7 +145,7 @@ Después de promover el par, verificar el GET `/api/budget-plans/:id/income-rese
 
 ## ZA-125 · Diagnóstico operativo
 
-El diagnóstico de solo lectura usa el esquema existente. Mantener la ruta detallada desactivada hasta verificar que la API directa y el proxy tienen acceso restringido a operadores. Bajo esa condición se puede habilitar `ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK=true` en la API. Los healthchecks vigentes siguen usando `/health`. Consultar el [contrato y la verificación operativa](diagnostic-health.md).
+El diagnóstico de solo lectura usa el esquema existente. Preparar un archivo privado de acceso y una vía HTTPS para operadores. Con la imagen que valida credenciales, habilitar `ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED`, comprobar respuestas por API directa y proxy, y confirmar que los healthchecks anónimos siguen operativos. Consultar el [contrato y la verificación operativa](diagnostic-health.md).
 
 ## ZA-127 · Monitor independiente
 

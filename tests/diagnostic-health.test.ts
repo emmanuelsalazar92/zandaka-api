@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -11,6 +11,23 @@ import { createSyntheticDb } from './helpers/synthetic-db';
 
 test('diagnostics are gated, read-only and bounded with independent evidence', async (t) => {
   const file = path.join(os.tmpdir(), `diagnostics-${randomUUID()}.db`);
+  const accessFile = path.join(os.tmpdir(), `diagnostics-${randomUUID()}.json`);
+  const operator = randomBytes(32).toString('base64url');
+  const viewer = randomBytes(32).toString('base64url');
+  const headers = { Authorization: `Bearer ${operator}` };
+  fs.writeFileSync(
+    accessFile,
+    JSON.stringify(
+      [
+        { token: operator, role: 'operator' },
+        { token: viewer, role: 'viewer' },
+      ].map(({ token, role }) => ({
+        tokenSha256: createHash('sha256').update(token).digest('hex'),
+        role,
+      })),
+    ),
+    { mode: 0o600, flag: 'wx' },
+  );
   createSyntheticDb(file);
   process.env.DB_PATH = file;
   const { default: db } = await import('../src/db/db');
@@ -22,6 +39,9 @@ test('diagnostics are gated, read-only and bounded with independent evidence', a
       await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();
     fs.rmSync(file);
+    fs.rmSync(accessFile);
+    delete process.env.ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED;
+    delete process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE;
     delete process.env.ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK;
   });
   const serve = async () => {
@@ -30,7 +50,9 @@ test('diagnostics are gated, read-only and bounded with independent evidence', a
     await new Promise<void>((resolve) => server.once('listening', resolve));
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   };
-  delete process.env.ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK;
+  delete process.env.ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED;
+  delete process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE;
+  process.env.ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK = 'true';
   const publicOrigin = await serve();
   for (const endpoint of ['/health', '/api/health']) {
     const res = await nativeFetch(publicOrigin + endpoint);
@@ -41,8 +63,31 @@ test('diagnostics are gated, read-only and bounded with independent evidence', a
   }
   assert.equal((await nativeFetch(publicOrigin + '/api/diagnostics/health')).status, 404);
 
-  process.env.ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK = 'true';
-  const diagnostics = (await serve()) + '/api/diagnostics/health';
+  process.env.ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED = 'true';
+  const unconfigured = await serve();
+  assert.equal(
+    (await nativeFetch(unconfigured + '/api/diagnostics/health', { headers })).status,
+    503,
+  );
+  assert.equal((await nativeFetch(unconfigured + '/api/health')).status, 200);
+  process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE = accessFile;
+  const enabled = await serve();
+  const diagnostics = enabled + '/api/diagnostics/health';
+  for (const [requestHeaders, expected] of [
+    [{ 'X-Operator': 'true' }, 401],
+    [{ Authorization: `Bearer ${randomBytes(32).toString('base64url')}` }, 401],
+    [{ Authorization: `Bearer ${viewer}` }, 403],
+  ] as const) {
+    const response = await nativeFetch(diagnostics, { headers: requestHeaders });
+    assert.equal(response.status, expected);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), {
+      error: {
+        code: expected === 401 ? 'OPERATOR_AUTHENTICATION_REQUIRED' : 'OPERATOR_ACCESS_REQUIRED',
+      },
+    });
+  }
+  assert.equal((await nativeFetch(enabled + '/api/health')).status, 200);
   // In Costa Rica this UTC instant is still November 9.
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-10T03:00:00Z') });
   let elapsed = 0;
@@ -78,7 +123,7 @@ test('diagnostics are gated, read-only and bounded with independent evidence', a
     return Response.json({ compra: 500, venta: 510, fecha });
   });
   const read = async () => {
-    const res = await nativeFetch(diagnostics);
+    const res = await nativeFetch(diagnostics, { headers });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get('cache-control'), 'no-store');
     const report = (await res.json()) as {
