@@ -1,6 +1,13 @@
 import type { Database } from 'better-sqlite3';
 import { createHash } from 'node:crypto';
-import { assertMoney, decimal, decimalNumber, decimalText, roundMoney } from '../utils/money';
+import {
+  assertMoney,
+  decimal,
+  decimalNumber,
+  decimalText,
+  roundMoney,
+  tryDecimalInput,
+} from '../utils/money';
 
 export const MONEY_SCHEMA_VERSION = 'money-decimal-v1';
 const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
@@ -35,6 +42,10 @@ export const decimalColumns: Record<string, Record<string, string | null>> = {
 };
 
 export function registerDecimalSql(db: Database): void {
+  db.function('money_try_amount', { deterministic: true }, (value: unknown, currency: string) => {
+    const amount = tryDecimalInput(String(value), currency);
+    return Number.isFinite(amount) ? amount : null;
+  });
   db.function('decimal_cmp', { deterministic: true }, (left: unknown, right: unknown) => {
     if (left === null || right === null) return null;
     return decimal(String(left)).cmp(decimal(String(right)));

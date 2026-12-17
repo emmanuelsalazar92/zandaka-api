@@ -1,13 +1,80 @@
 import { Request, Response } from 'express';
 import { TransactionService } from '../services/transaction.service';
 import {
+  postTransferImport,
+  previewTransferImport,
+} from '../services/imported-transfer-import.service';
+import { MoneyError } from '../utils/money';
+import {
+  confirmImportedTransferLink,
+  findImportedTransferCandidates,
+  ImportedTransferLinkError,
+  unlinkImportedTransferLink,
+} from '../repositories/imported-transfer-link.repo';
+import {
+  confirmImportedTransferLinkSchema,
+  getImportedTransferCandidatesSchema,
   getTransactionDetailSchema,
   getTransactionsSchema,
+  postTransferImportSchema,
+  previewTransferImportSchema,
+  unlinkImportedTransferLinkSchema,
 } from '../validators/transaction.validator';
 
 const service = new TransactionService();
 
+function sendLinkResult(res: Response, action: () => unknown) {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    return res.json(action());
+  } catch (error) {
+    if (error instanceof ImportedTransferLinkError || error instanceof MoneyError) throw error;
+    if (
+      typeof error === 'object' &&
+      error &&
+      'code' in error &&
+      ['VALIDATION_ERROR', 'NOT_FOUND', 'INACTIVE_RESOURCE'].includes(String(error.code))
+    )
+      throw error;
+    throw {
+      code: 'INTERNAL_ERROR',
+      message: 'Could not process the imported transfer link request',
+    };
+  }
+}
+
 export class TransactionController {
+  static previewTransferImport(req: Request, res: Response) {
+    const { body } = previewTransferImportSchema.parse({ body: req.body });
+    return sendLinkResult(res, () => previewTransferImport(body));
+  }
+
+  static postTransferImport(req: Request, res: Response) {
+    const { body } = postTransferImportSchema.parse({ body: req.body });
+    return sendLinkResult(res, () => postTransferImport(body));
+  }
+
+  static importedTransferCandidates(req: Request, res: Response) {
+    const { params, query } = getImportedTransferCandidatesSchema.parse({
+      params: req.params,
+      query: req.query,
+    });
+    return sendLinkResult(res, () => findImportedTransferCandidates(params.id, query));
+  }
+
+  static confirmImportedTransfer(req: Request, res: Response) {
+    const { body } = confirmImportedTransferLinkSchema.parse({ body: req.body });
+    return sendLinkResult(res, () => confirmImportedTransferLink(body));
+  }
+
+  static unlinkImportedTransfer(req: Request, res: Response) {
+    const { body, params } = unlinkImportedTransferLinkSchema.parse({
+      body: req.body,
+      params: req.params,
+    });
+    return sendLinkResult(res, () => unlinkImportedTransferLink(params.linkId, body.userId));
+  }
+
   static detail(req: Request, res: Response) {
     const { params, query } = getTransactionDetailSchema.parse({
       params: req.params,

@@ -120,3 +120,29 @@ La imagen que incluye ZA-116 amplía el mismo comando `enable-projects.js --db` 
 Comprobar la lectura paginada de movimientos de un proyecto del perfil autorizado antes de usar la vinculación. Un proyecto sin vínculos devuelve una lista vacía. Un 503 `FEATURE_NOT_READY` indica que falta almacenamiento compatible. Registrar la preparación efectiva y conservar ambas tablas y sus datos al revertir imágenes. El instalador no reescribe transacciones, saldos ni importes, y no debe ejecutarse sobre la copia de auditoría.
 
 ZA-117 y ZA-118 usan esas mismas tablas auxiliares. Para verificar el PDF de Proyectos en el bloque de entrega, comprobar la generación en la imagen API con Chromium y fuentes del contenedor. Usar un proyecto sintético con varias páginas para comprobar totales, tildes, símbolo de colón y encabezados repetidos. La publicación de imágenes no ejecuta esta comprobación contra la base de testing.
+
+## ZA-148 · Preparar vínculos de transferencias importadas
+
+La API de ZA-148 requiere una tabla auxiliar `imported_transfer_link` para confirmar y desvincular movimientos. Prepararla explícitamente antes de promover la imagen. El arranque y el worker SSH vigente no realizan esta preparación. Registrar el responsable, la preparación efectiva y su evidencia al planificar el bloque.
+
+Verificar el volumen y el archivo real de testing, obtener un respaldo consistente y comprobar su integridad según esta guía. Con la imagen API candidata y el volumen de testing montado, sustituir el marcador por la ruta interna verificada al archivo existente.
+
+```sh
+node dist/scripts/enable-imported-transfer-links.js --db /RUTA_INTERNA_REAL_DE_TESTING.db
+```
+
+El instalador es aditivo y repetible. Valida tabla, índices, disparadores y claves foráneas. Verificar y registrar código de retorno, integridad y preservación de las transacciones y líneas existentes. Tras promover, comprobar el campo `importedTransferLink` mediante una consulta en testing y verificar confirmación, reintento y desvinculación sobre un libro sintético. Si hay que revertir las imágenes, conservar la tabla y su historial. Consultar el [contrato de ZA-148](imported-transfer-links.md).
+
+### ZA-151 · Recibos de transferencias importadas
+
+Ejecutar el mismo instalador con la imagen API que incluye ZA-151. Ahora verifica y prepara `imported_transfer_link` e `imported_transfer_import` en una sola operación. Conservar ambas tablas y sus registros al revertir imágenes. La primera acredita el vínculo y la segunda permite recuperar el ID de una importación marcada aunque se pierda la respuesta.
+
+Las imágenes Web y API deben incluir ZA-151 juntas. Con datos sintéticos, verificar consulta de candidatos, importación marcada, recuperación del recibo con el mismo UUID y confirmación posterior en Movimientos. Registrar la preparación de ambas tablas antes de promover e identificar quién la ejecutó. El worker actual carece de esta preparación.
+
+### ZA-152 · Verificación del bloque de transferencias
+
+1. Registrar los digests de ambas imágenes candidatas del bloque ZA-148 a ZA-152 y los digests del par anterior. Confirmar que las dos imágenes candidatas incluyen el contrato de importación de ZA-151.
+2. Identificar la base real de testing y obtener un respaldo consistente según la sección 2. Registrar su ubicación, resultado de `PRAGMA integrity_check` y cualquier incidencia previa de claves foráneas.
+3. Ejecutar el instalador actualizado de ZA-151 con la imagen candidata de API. Verificar las definiciones de `imported_transfer_link` e `imported_transfer_import`, la integridad y las claves foráneas de las dos tablas. Conservar los movimientos existentes y dejar constancia de la preparación efectiva antes de promover las imágenes.
+4. Promover el par y comprobar salud, consulta de detalles y acceso al importador. Ejecutar las pruebas de escritura con la base sintética reproducible que describe el contrato. [Validación de ZA-152](imported-transfer-links.md#validación-reproducible--za-152).
+5. Para revertir el despliegue, promover el par previo registrado y comprobar salud. Conservar ambas tablas auxiliares, los vínculos y los recibos. Restaurar el respaldo solo tras evaluar qué escrituras posteriores se perderían y autorizar expresamente la restauración.

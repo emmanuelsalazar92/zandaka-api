@@ -2,12 +2,45 @@ import { Router } from 'express';
 import { TransactionController } from '../controllers/transaction.controller';
 import { validate } from '../middlewares/validator.middleware';
 import {
+  confirmImportedTransferLinkSchema,
   createTransactionSchema,
+  getImportedTransferCandidatesSchema,
   getTransactionsSchema,
   getTransactionDetailSchema,
+  postTransferImportSchema,
+  previewTransferImportSchema,
+  unlinkImportedTransferLinkSchema,
 } from '../validators/transaction.validator';
 
 const router = Router();
+
+router.post(
+  '/imported-transfer-rows/preview',
+  validate(previewTransferImportSchema),
+  TransactionController.previewTransferImport,
+);
+router.post(
+  '/imported-transfer-rows',
+  validate(postTransferImportSchema),
+  TransactionController.postTransferImport,
+);
+
+router.get(
+  '/:id/imported-transfer-candidates',
+  validate(getImportedTransferCandidatesSchema),
+  TransactionController.importedTransferCandidates,
+);
+
+router.post(
+  '/imported-transfer-links',
+  validate(confirmImportedTransferLinkSchema),
+  TransactionController.confirmImportedTransfer,
+);
+router.post(
+  '/imported-transfer-links/:linkId/unlink',
+  validate(unlinkImportedTransferLinkSchema),
+  TransactionController.unlinkImportedTransfer,
+);
 
 /**
  * @swagger
@@ -203,6 +236,7 @@ router.post('/', validate(createTransactionSchema), TransactionController.create
  * /api/transactions:
  *   get:
  *     summary: List transactions with filters
+ *     description: The type filter groups actively linked imported movements under TRANSFER. Each result preserves its stored type and date and includes importedTransferCounterpartId when linked.
  *     tags: [Transactions]
  *     parameters:
  *       - in: query
@@ -395,7 +429,7 @@ router.get('/', validate(getTransactionsSchema), TransactionController.list);
  *           minimum: 1
  *     responses:
  *       200:
- *         description: Complete transaction with ordered lines, names, currency, registration timestamp and read-only correction capability. Cache-Control no-store.
+ *         description: Complete transaction with ordered lines, names, currency, registration timestamp, read-only correction capability and importedTransferLink. Cache-Control no-store.
  *       400:
  *         description: Invalid or missing identifier or user scope
  *       404:
