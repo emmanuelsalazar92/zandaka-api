@@ -1,5 +1,13 @@
 # Desplegar un bloque en testing
 
+## ZA-172 · PDF de Reportes y Proyectos (entrega pendiente)
+
+La imagen de API instala Chrome en `/opt/puppeteer`. Conservar el valor integrado de `PUPPETEER_CACHE_DIR` y quitar cualquier ruta antigua de `PUPPETEER_EXECUTABLE_PATH` que apunte a `/root`. Mantener el usuario del servicio. Debe poder ejecutar el navegador y escribir en el directorio temporal del contenedor (normalmente `/tmp`). Cada render usa su propio HOME y directorios XDG, que se eliminan al cerrar Chrome. Este cambio es independiente de la preparación de SQLite de ZA-162.
+
+La etapa `pdf-check` de cada arquitectura ejecuta la API compilada como `501:20` con `HOME=/`, red externa deshabilitada y una base sintética temporal. Comprueba las dos descargas por loopback, HTTP 200, MIME, firma, fin de archivo y cierre del navegador. Para repetir localmente usar `docker build --no-cache-filter pdf-check --progress=plain .` en el repositorio de API. La instalación previa de dependencias requiere red.
+
+Tras una entrega autorizada, repetir el mismo ID histórico por la API interna y el proxy privado en `/api/reports/{id}/html` y `/api/reports/{id}/pdf`. Verificar también `/api/projects/{id}/pdf` con un proyecto existente o una copia desechable. Comprobar HTTP 200, `application/pdf`, firma `%PDF-` e integridad de SQLite. Registrar solo resultados técnicos. Para revertir, recuperar la imagen y configuración previas del bloque, conservando datos y tablas auxiliares. El digest anterior puede volver a fallar con el usuario de QA.
+
 ## ZA-162 · Preparación pendiente para Reportes
 
 Antes de publicar este bloque en testing, verificar la ruta y volumen de SQLite, detener escrituras, crear un respaldo consistente y registrar SHA-256, integridad, claves foráneas y número de versiones y líneas. Con la imagen candidata de API y el montaje verificado, ejecutar `node dist/scripts/enable-report-trace.js --db <ruta-interna-verificada>`. El instalador explícito y repetible crea `report_snapshot_trace` con una fila por nueva versión. Rechaza esquemas incompatibles. El arranque de la API solo lee el esquema.
