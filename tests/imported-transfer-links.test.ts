@@ -1,3 +1,4 @@
+import { installReportTrace } from '../src/db/report-trace';
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Database } from 'better-sqlite3';
@@ -20,6 +21,7 @@ let db: Database, server: Server, baseUrl: string;
 
 before(async () => {
   db = (await import('../src/db/db')).db;
+  installReportTrace(db);
   const { createApp } = await import('../src/app');
   server = createApp().listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));

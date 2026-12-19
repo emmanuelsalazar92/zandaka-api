@@ -1,3 +1,4 @@
+import { installReportTrace } from '../src/db/report-trace';
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -110,6 +111,7 @@ async function createIncomeTaxRule(userId: number, overrides?: Partial<Record<st
 before(async () => {
   const dbModule = await import('../src/db/db');
   db = dbModule.db;
+  installReportTrace(db);
   const appModule = await import('../src/app');
   const app = appModule.createApp();
   server = app.listen(0);
@@ -411,6 +413,8 @@ test('budgets and report snapshots persist the payroll rule set references used'
   });
 
   assert.equal(snapshotResponse.res.status, 201);
+  assert.ok(snapshotResponse.json.data.ccss_revision);
+  assert.ok(snapshotResponse.json.data.income_tax_revision);
   assert.equal(snapshotResponse.json.data.ccss_rule_set_id, ccssRuleSetId);
   assert.equal(snapshotResponse.json.data.income_tax_rule_set_id, incomeTaxRuleSetId);
 
