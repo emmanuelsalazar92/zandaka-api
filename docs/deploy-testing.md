@@ -1,5 +1,17 @@
 # Desplegar un bloque en testing
 
+## ZA-168 · Correcciones de Movimientos (pendiente de despliegue)
+
+El bloque requiere Web y API compatibles. No se habilita al iniciar. Antes de activar, confirmar identidad del archivo y montaje, detener escritores, respaldar SQLite de forma consistente, registrar SHA-256 y comprobar integridad, claves foráneas y conteos del libro y de reportes. Ejecutar con la API candidata y la ruta interna verificada:
+
+```sh
+node dist/scripts/enable-transaction-corrections.js --db <ruta-interna-verificada>
+```
+
+Validar tabla `transaction_correction` (vacía en la primera instalación), índice y dos disparadores, integridad, FK y conservación del historial. No requiere migrar importes. Ver [autorización, alcance y pruebas](transaction-corrections.md). Configurar el propietario solo con la Web compatible. No publicar credenciales en la LAN HTTP. Probar con copia desechable, sin modificar el historial del 3101 ni usar esta función como limpieza de QA.
+
+Para desactivar, retirar la configuración de correcciones. Conservar la tabla y recibos. Si ya existen correcciones, mantener una API compatible con la reproducción de las transferencias originales. Una versión anterior leería las líneas vigentes al reintentar una transferencia corregida. Revertir imágenes no revierte los importes y no autoriza restaurar la base.
+
 ## ZA-172 · PDF de Reportes y Proyectos (entrega pendiente)
 
 La imagen de API instala Chrome en `/opt/puppeteer`. Conservar el valor integrado de `PUPPETEER_CACHE_DIR` y quitar cualquier ruta antigua de `PUPPETEER_EXECUTABLE_PATH` que apunte a `/root`. Mantener el usuario del servicio. Debe poder ejecutar el navegador y escribir en el directorio temporal del contenedor (normalmente `/tmp`). Cada render usa su propio HOME y directorios XDG, que se eliminan al cerrar Chrome. Este cambio es independiente de la preparación de SQLite de ZA-162.

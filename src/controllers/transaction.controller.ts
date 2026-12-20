@@ -1,4 +1,7 @@
 import { Request, Response } from 'express';
+import db from '../db/db';
+import { correctionsEnabled } from '../middlewares/correction-access';
+import { correctionRevision } from '../services/transaction-correction';
 import { TransactionService } from '../services/transaction.service';
 import {
   postTransferImport,
@@ -80,7 +83,12 @@ export class TransactionController {
       params: req.params,
       query: req.query,
     });
-    const detail = service.findDetail(params.id, query.userId);
+    const detail = db.transaction(() => {
+      const entry = service.findDetail(params.id, query.userId);
+      return entry && correctionsEnabled(query.userId)
+        ? { ...entry, correction: { available: true, revision: correctionRevision(params.id) } }
+        : entry;
+    })();
     res.setHeader('Cache-Control', 'no-store');
     if (!detail) {
       return res
