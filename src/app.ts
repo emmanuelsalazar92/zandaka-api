@@ -95,7 +95,10 @@ export function createApp(): Express {
   if (process.env.ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED === 'true') {
     app.get(
       '/api/diagnostics/health',
-      diagnosticAccess(process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE),
+      diagnosticAccess(
+        process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE,
+        process.env.ZANDAKA_DIAGNOSTICS_ACCESS_JSON,
+      ),
       async (_req, res) => {
         res.json(await diagnosticHealth());
       },

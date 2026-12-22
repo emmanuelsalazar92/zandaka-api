@@ -17,16 +17,21 @@ const accessFileSchema = z
   )
   .refine((entries) => entries.some(({ role }) => role === 'operator'));
 
-export function diagnosticAccess(accessFile: string | undefined): RequestHandler {
+export function diagnosticAccess(accessFile?: string, inline?: string): RequestHandler {
   let accounts: { digest: Buffer; role: 'operator' | 'viewer' }[] | undefined;
   try {
-    if (accessFile) {
+    // Only one source may authorize operators. Never fall back to stale permissions.
+    let source = accessFile === undefined ? inline : undefined;
+    if (accessFile && inline === undefined) {
       const stat = statSync(accessFile);
       if (stat.isFile() && stat.size <= 16_384) {
-        accounts = accessFileSchema
-          .parse(JSON.parse(readFileSync(accessFile, 'utf8')))
-          .map(({ tokenSha256, role }) => ({ digest: Buffer.from(tokenSha256, 'hex'), role }));
+        source = readFileSync(accessFile, 'utf8');
       }
+    }
+    if (source && Buffer.byteLength(source) <= 16_384) {
+      accounts = accessFileSchema
+        .parse(JSON.parse(source))
+        .map(({ tokenSha256, role }) => ({ digest: Buffer.from(tokenSha256, 'hex'), role }));
     }
   } catch {
     // Fail closed on missing or malformed operator configuration.
