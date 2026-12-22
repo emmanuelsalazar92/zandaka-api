@@ -42,6 +42,7 @@ test('diagnostics are gated, read-only and bounded with independent evidence', a
     fs.rmSync(accessFile);
     delete process.env.ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED;
     delete process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE;
+    delete process.env.ZANDAKA_DIAGNOSTICS_ACCESS_JSON;
     delete process.env.ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK;
   });
   const serve = async () => {
@@ -52,6 +53,7 @@ test('diagnostics are gated, read-only and bounded with independent evidence', a
   };
   delete process.env.ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED;
   delete process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE;
+  delete process.env.ZANDAKA_DIAGNOSTICS_ACCESS_JSON;
   process.env.ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK = 'true';
   const publicOrigin = await serve();
   for (const endpoint of ['/health', '/api/health']) {
@@ -71,6 +73,23 @@ test('diagnostics are gated, read-only and bounded with independent evidence', a
   );
   assert.equal((await nativeFetch(unconfigured + '/api/health')).status, 200);
   process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE = accessFile;
+  const fileOrigin = await serve();
+  assert.equal((await nativeFetch(fileOrigin + '/api/diagnostics/health')).status, 401);
+  process.env.ZANDAKA_DIAGNOSTICS_ACCESS_JSON = fs.readFileSync(accessFile, 'utf8');
+  const ambiguous = await serve();
+  assert.equal((await nativeFetch(ambiguous + '/api/diagnostics/health', { headers })).status, 503);
+  delete process.env.ZANDAKA_DIAGNOSTICS_ACCESS_FILE;
+  for (const invalid of [
+    '{',
+    ' '.repeat(16385),
+    JSON.stringify([{ role: 'operator', token: operator }]),
+  ]) {
+    process.env.ZANDAKA_DIAGNOSTICS_ACCESS_JSON = invalid;
+    const origin = await serve();
+    assert.equal((await nativeFetch(origin + '/api/diagnostics/health', { headers })).status, 503);
+    assert.equal((await nativeFetch(origin + '/api/health')).status, 200);
+  }
+  process.env.ZANDAKA_DIAGNOSTICS_ACCESS_JSON = fs.readFileSync(accessFile, 'utf8');
   const enabled = await serve();
   const diagnostics = enabled + '/api/diagnostics/health';
   for (const [requestHeaders, expected] of [

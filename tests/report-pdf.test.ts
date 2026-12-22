@@ -225,6 +225,7 @@ test('HTML report uses the stored snapshot, escapes user text and blocks active 
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /BAC Ahorros/);
+  assert.match(html, /Corte de saldos .*Sin registro/);
   assert.match(html, /no acredita un cierre contable/);
 });
 

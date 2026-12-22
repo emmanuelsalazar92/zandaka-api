@@ -1,5 +1,33 @@
 # Desplegar un bloque en testing
 
+## ZA-168 · Correcciones de Movimientos (pendiente de despliegue)
+
+El bloque requiere Web y API compatibles. No se habilita al iniciar. Antes de activar, confirmar identidad del archivo y montaje, detener escritores, respaldar SQLite de forma consistente, registrar SHA-256 y comprobar integridad, claves foráneas y conteos del libro y de reportes. Ejecutar con la API candidata y la ruta interna verificada:
+
+```sh
+node dist/scripts/enable-transaction-corrections.js --db <ruta-interna-verificada>
+```
+
+Validar tabla `transaction_correction` (vacía en la primera instalación), índice y dos disparadores, integridad, FK y conservación del historial. No requiere migrar importes. Ver [autorización, alcance y pruebas](transaction-corrections.md). Configurar el propietario solo con la Web compatible. No publicar credenciales en la LAN HTTP. Probar con copia desechable, sin modificar el historial del 3101 ni usar esta función como limpieza de QA.
+
+Para desactivar, retirar la configuración de correcciones. Conservar la tabla y recibos. Si ya existen correcciones, mantener una API compatible con la reproducción de las transferencias originales. Una versión anterior leería las líneas vigentes al reintentar una transferencia corregida. Revertir imágenes no revierte los importes y no autoriza restaurar la base.
+
+## ZA-172 · PDF de Reportes y Proyectos (entrega pendiente)
+
+La imagen de API instala Chrome en `/opt/puppeteer`. Conservar el valor integrado de `PUPPETEER_CACHE_DIR` y quitar cualquier ruta antigua de `PUPPETEER_EXECUTABLE_PATH` que apunte a `/root`. Mantener el usuario del servicio. Debe poder ejecutar el navegador y escribir en el directorio temporal del contenedor (normalmente `/tmp`). Cada render usa su propio HOME y directorios XDG, que se eliminan al cerrar Chrome. Este cambio es independiente de la preparación de SQLite de ZA-162.
+
+La etapa `pdf-check` de cada arquitectura ejecuta la API compilada como `501:20` con `HOME=/`, red externa deshabilitada y una base sintética temporal. Comprueba las dos descargas por loopback, HTTP 200, MIME, firma, fin de archivo y cierre del navegador. Para repetir localmente usar `docker build --no-cache-filter pdf-check --progress=plain .` en el repositorio de API. La instalación previa de dependencias requiere red.
+
+Tras una entrega autorizada, repetir el mismo ID histórico por la API interna y el proxy privado en `/api/reports/{id}/html` y `/api/reports/{id}/pdf`. Verificar también `/api/projects/{id}/pdf` con un proyecto existente o una copia desechable. Comprobar HTTP 200, `application/pdf`, firma `%PDF-` e integridad de SQLite. Registrar solo resultados técnicos. Para revertir, recuperar la imagen y configuración previas del bloque, conservando datos y tablas auxiliares. El digest anterior puede volver a fallar con el usuario de QA.
+
+## ZA-162 · Preparación pendiente para Reportes
+
+Antes de publicar este bloque en testing, verificar la ruta y volumen de SQLite, detener escrituras, crear un respaldo consistente y registrar SHA-256, integridad, claves foráneas y número de versiones y líneas. Con la imagen candidata de API y el montaje verificado, ejecutar `node dist/scripts/enable-report-trace.js --db <ruta-interna-verificada>`. El instalador explícito y repetible crea `report_snapshot_trace` con una fila por nueva versión. Rechaza esquemas incompatibles. El arranque de la API solo lee el esquema.
+
+Confirmar que la tabla esté vacía en su primera instalación, que se conserven los conteos anteriores y que `PRAGMA integrity_check` devuelva `ok` y `PRAGMA foreign_key_check` cero filas. Publicar API antes de Web. Sin la tabla, el archivo histórico sigue disponible y generar devuelve conflicto. Verificar una versión anterior y una nueva de prueba en detalle, vista HTML y PDF. El corte corresponde al día de captura en Costa Rica (UTC−6). El mes del informe puede ser distinto. Comprobar que la versión nueva tenga una fila asociada y que una consulta posterior conserve los valores originales.
+
+Para revertir, volver al par previo y conservar la tabla, versiones y respaldos. La versión previa ignora la tabla auxiliar. Las versiones creadas durante una reversión carecerán de esa evidencia. Registrar la entrega efectiva y cualquier reversión. La implementación local solo se ha probado en bases sintéticas.
+
 **Último deploy operativo: [22 de noviembre de 2026](deployments/2026-11-22-testing.md), solicitud 3474c9b8-8970-4b45-b10a-d55a38ca8b64. Web 237d40f / API fc65024 en 192.168.31.76, auxiliares ya compatibles e historia conservada. Sin repetición de suites ni aceptación humana. Reconfirmar estado vigente en cada entrega; los registros inferiores son historia previa.**
 
 **Último deploy operativo: [6 de noviembre de 2026](deployments/2026-11-06-testing.md), solicitud a41b3979-3590-4549-a825-e6b28bddfe8e. Web c22cfc1 / API af90bae en 192.168.31.76. Auxiliares existentes compatibles e historia conservada. Sin pruebas funcionales por petición explícita; aceptación funcional pendiente. Las referencias inferiores a .118 y al bloque anterior son históricas; inspeccionar siempre el destino vigente.**
@@ -145,7 +173,7 @@ Después de promover el par, verificar el GET `/api/budget-plans/:id/income-rese
 
 ## ZA-125 · Diagnóstico operativo
 
-El diagnóstico de solo lectura usa el esquema existente. Preparar un archivo privado de acceso y una vía HTTPS para operadores. Con la imagen que valida credenciales, habilitar `ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED`, comprobar respuestas por API directa y proxy, y confirmar que los healthchecks anónimos siguen operativos. Consultar el [contrato y la verificación operativa](diagnostic-health.md).
+El diagnóstico de solo lectura usa el esquema existente. Para ZA-157 en testing usar [la guía del túnel de operador](operator-console.md) y permisos por hash en `ZANDAKA_DIAGNOSTICS_ACCESS_JSON`, sin añadir montajes. En otros entornos se admite archivo privado y HTTPS. Con imágenes compatibles habilitar `ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED`, verificar la configuración efectiva tras recrear el contenedor, comprobar permisos por API directa y proxy y confirmar los healthchecks anónimos. Ver [contrato](diagnostic-health.md). ZA-157 pendiente de instalación en el Mac, sin migración de DB.
 
 ## ZA-127 · Monitor independiente
 
