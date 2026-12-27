@@ -1,3 +1,4 @@
+import { reportTraceReady } from '../db/report-trace';
 import { sumMoney, subtractMoney, convertMoney } from '../utils/money';
 import { moneyStatement } from '../db/money-statement';
 import db from '../db/db';
@@ -69,7 +70,21 @@ export interface EnvelopeCurrencyTotal {
   total: number;
 }
 
-export interface ReportSnapshotSummary {
+interface ReportTrace {
+  captured_on: string | null;
+  rate_source: 'stored' | 'manual' | 'api' | 'none' | null;
+  rate_effective_date: string | null;
+  ccss_revision: string | null;
+  income_tax_revision: string | null;
+}
+
+function snapshotSource() {
+  return reportTraceReady(db)
+    ? 'report_snapshot LEFT JOIN report_snapshot_trace ON snapshot_id = report_snapshot.id'
+    : '(SELECT *, NULL AS captured_on, NULL AS rate_source, NULL AS rate_effective_date, NULL AS ccss_revision, NULL AS income_tax_revision FROM report_snapshot)';
+}
+
+export interface ReportSnapshotSummary extends ReportTrace {
   id: number;
   user_id: number;
   report_month: string;
@@ -87,7 +102,7 @@ export interface ReportSnapshotSummary {
   line_count: number;
 }
 
-export interface ReportSnapshotRecord {
+export interface ReportSnapshotRecord extends ReportTrace {
   id: number;
   user_id: number;
   report_month: string;
@@ -131,6 +146,8 @@ export interface ReportSnapshotDocument {
 }
 
 export interface GenerateReportSnapshotInput {
+  rateSource: NonNullable<ReportTrace['rate_source']>;
+  rateEffectiveDate: string | null;
   userId: number;
   reportMonth: string;
   baseCurrency: 'CRC' | 'USD';
@@ -198,13 +215,14 @@ export class ReportRepository {
         consolidated_amount,
         ccss_rule_set_id,
         income_tax_rule_set_id,
+        captured_on, rate_source, rate_effective_date, ccss_revision, income_tax_revision,
         version,
         is_latest,
         notes,
         status,
         created_at,
         updated_at
-      FROM report_snapshot
+      FROM ${snapshotSource()}
       WHERE user_id = ?
         AND (CAST(? AS INTEGER) = 1 OR status <> 'ARCHIVED')
       ORDER BY report_month DESC, is_latest DESC, version DESC, generated_at DESC, id DESC
@@ -228,13 +246,14 @@ export class ReportRepository {
         consolidated_amount,
         ccss_rule_set_id,
         income_tax_rule_set_id,
+        captured_on, rate_source, rate_effective_date, ccss_revision, income_tax_revision,
         version,
         is_latest,
         notes,
         status,
         created_at,
         updated_at
-      FROM report_snapshot
+      FROM ${snapshotSource()}
       WHERE id = ?
     `);
 
@@ -256,13 +275,14 @@ export class ReportRepository {
         consolidated_amount,
         ccss_rule_set_id,
         income_tax_rule_set_id,
+        captured_on, rate_source, rate_effective_date, ccss_revision, income_tax_revision,
         version,
         is_latest,
         notes,
         status,
         created_at,
         updated_at
-      FROM report_snapshot
+      FROM ${snapshotSource()}
       WHERE id = ?
     `);
 
@@ -338,13 +358,14 @@ export class ReportRepository {
         consolidated_amount,
         ccss_rule_set_id,
         income_tax_rule_set_id,
+        captured_on, rate_source, rate_effective_date, ccss_revision, income_tax_revision,
         version,
         is_latest,
         notes,
         status,
         created_at,
         updated_at
-      FROM report_snapshot
+      FROM ${snapshotSource()}
       WHERE id = ?
     `);
 
@@ -634,7 +655,21 @@ export class ReportRepository {
     return stmt.get(accountId) as any;
   }
 
+  assertTraceReady(): void {
+    if (!reportTraceReady(db))
+      throw { code: 'CONFLICT', message: 'Report trace storage is not prepared.' };
+  }
+
   generateSnapshot(input: GenerateReportSnapshotInput): ReportSnapshotSummary {
+    const insertTrace = db.prepare(`
+      INSERT INTO report_snapshot_trace (snapshot_id, captured_on, rate_source, rate_effective_date, ccss_revision, income_tax_revision)
+      SELECT s.id, date(s.generated_at, '-6 hours'), ?, ?,
+        c.effective_from || ' · ' || c.updated_at, t.effective_from || ' · ' || t.updated_at
+      FROM report_snapshot s
+      LEFT JOIN payroll_rule_set c ON c.id = s.ccss_rule_set_id AND c.user_id = s.user_id
+      LEFT JOIN payroll_rule_set t ON t.id = s.income_tax_rule_set_id AND t.user_id = s.user_id
+      WHERE s.id = ?
+    `);
     const insertSnapshot = moneyStatement(`
       INSERT INTO report_snapshot (
         user_id,
@@ -699,8 +734,9 @@ export class ReportRepository {
         consolidated_amount,
         ccss_rule_set_id,
         income_tax_rule_set_id,
+        captured_on, rate_source, rate_effective_date, ccss_revision, income_tax_revision,
         generated_at
-      FROM report_snapshot
+      FROM ${snapshotSource()}
       WHERE id = ?
     `);
 
@@ -749,6 +785,7 @@ export class ReportRepository {
       );
 
       const snapshotId = Number(snapshotInsertResult.lastInsertRowid);
+      insertTrace.run(payload.rateSource, payload.rateEffectiveDate, snapshotId);
       let sortOrder = 0;
 
       for (const account of accountTotals) {

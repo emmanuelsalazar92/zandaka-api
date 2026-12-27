@@ -50,13 +50,14 @@ jobs:
             type=ref,event=branch
             type=sha,prefix=sha-
 
-      - name: Build and smoke-test image
+      - name: Build and verify report and project PDFs as QA user
         id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
           platforms: linux/${{ matrix.arch }}
+          no-cache-filters: pdf-check
           outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=api-${{ matrix.arch }}

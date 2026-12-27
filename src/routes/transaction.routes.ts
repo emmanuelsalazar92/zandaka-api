@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import corrections from './transaction-correction.routes';
 import { TransactionController } from '../controllers/transaction.controller';
 import { validate } from '../middlewares/validator.middleware';
 import {
@@ -13,6 +14,7 @@ import {
 } from '../validators/transaction.validator';
 
 const router = Router();
+router.use(corrections);
 
 router.post(
   '/imported-transfer-rows/preview',

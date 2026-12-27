@@ -77,6 +77,7 @@ export const generateReportSnapshotSchema = z.object({
     user_id: z.number().int().positive(),
     report_month: z.string().regex(/^\d{4}-\d{2}$/),
     base_currency: z.enum(['CRC', 'USD']).optional(),
+    rate_mode: z.enum(['auto', 'stored', 'manual']).optional(),
     exchange_rate_id: z.number().int().positive().optional(),
     usd_to_crc_rate: z.number().positive().optional(),
     ccss_rule_set_id: z.number().int().positive().optional(),

@@ -1,3 +1,4 @@
+import { installReportTrace } from '../src/db/report-trace';
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -137,6 +138,8 @@ function seedReportBase(userBaseCurrency: 'CRC' | 'USD' = 'CRC') {
 before(async () => {
   const dbModule = await import('../src/db/db');
   db = dbModule.db;
+  installReportTrace(db);
+  installReportTrace(db);
   const appModule = await import('../src/app');
   const app = appModule.createApp();
   server = app.listen(0);
@@ -254,6 +257,8 @@ test('POST /api/reports/generate persists a versioned historical snapshot with f
   assert.equal(secondRes.json.data.is_latest, 1);
   assert.equal(secondRes.json.data.exchange_rate_id, null);
   assert.equal(secondRes.json.data.exchange_rate_used, 520);
+  assert.equal(secondRes.json.data.rate_source, 'manual');
+  assert.equal(secondRes.json.data.rate_effective_date, null);
   assert.equal(secondRes.json.data.total_crc, 75010);
   assert.equal(secondRes.json.data.total_usd, 200);
   assert.equal(secondRes.json.data.consolidated_amount, 179010);
@@ -314,18 +319,21 @@ test('POST /api/reports/generate auto-fetches and stores a month-end exchange ra
   ExchangeRateService.prototype.getByDate = async () => ({
     compra: 505.25,
     venta: 512.5,
-    fecha: '2026-03-31',
+    fecha: '2026-03-30',
   });
 
   try {
     const res = await requestJson('POST', '/api/reports/generate', {
       user_id: seed.userId,
       report_month: '2026-03',
+      rate_mode: 'auto',
       notes: 'Auto fetch rate',
     });
 
     assert.equal(res.res.status, 201);
     assert.equal(res.json.data.exchange_rate_used, 505.25);
+    assert.equal(res.json.data.rate_source, 'api');
+    assert.equal(res.json.data.rate_effective_date, '2026-03-30');
     assert.ok(res.json.data.exchange_rate_id);
     assert.equal(res.json.data.consolidated_amount, 176050);
 
@@ -458,4 +466,50 @@ test('money regression: repeated initialization preserves legacy snapshot rows a
     db.prepare('SELECT typeof(total_crc) AS storage FROM report_snapshot').get().storage,
     'integer',
   );
+});
+
+test('saved trace survives rate edits, legacy versions stay unknown', async () => {
+  const seed = seedReportBase();
+  const { json } = await requestJson('POST', '/api/reports/generate', {
+    user_id: seed.userId,
+    report_month: '2026-03',
+    exchange_rate_id: seed.usdToCrcRateId,
+  });
+  const id = json.data.id;
+  db.prepare("UPDATE exchange_rate SET effective_date='2026-04-01' WHERE id=?").run(
+    seed.usdToCrcRateId,
+  );
+  const saved = (await requestJson('GET', '/api/reports/' + id)).json;
+  assert.equal(saved.rate_source, 'stored');
+  assert.equal(saved.rate_effective_date, '2026-03-31');
+  assert.equal(
+    saved.captured_on,
+    db
+      .prepare("SELECT date(generated_at,'-6 hours') AS cutoff FROM report_snapshot WHERE id=?")
+      .get(id).cutoff,
+  );
+  const html = await (await fetch(baseUrl + '/api/reports/' + id + '/html')).text();
+  assert.match(html, /Registro de Zandaka/);
+  assert.match(html, /Fecha efectiva: 2026-03-31/);
+  db.prepare('DELETE FROM report_snapshot_trace WHERE snapshot_id=?').run(id);
+  const legacy = (await requestJson('GET', '/api/reports/' + id)).json;
+  assert.equal(legacy.rate_source, null);
+  assert.equal(legacy.captured_on, null);
+  assert.equal(legacy.exchange_rate_used, 510);
+});
+
+test('missing trace storage refuses new versions before fetching rates', async () => {
+  const seed = seedReportBase();
+  db.exec('DROP TABLE report_snapshot_trace');
+  try {
+    const result = await requestJson('POST', '/api/reports/generate', {
+      user_id: seed.userId,
+      report_month: '2026-03',
+      rate_mode: 'auto',
+    });
+    assert.equal(result.res.status, 409);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM report_snapshot').get().n, 0);
+  } finally {
+    installReportTrace(db);
+  }
 });

@@ -21,11 +21,15 @@ import { ExchangeRateService } from './exchange-rate.service';
 import { PayrollRuleService } from './payroll-rule.service';
 
 type ResolvedSnapshotRates = {
+  rateSource: GenerateReportSnapshotInput['rateSource'];
+  rateEffectiveDate: string | null;
   exchangeRateId: number | null;
   exchangeRateUsed: number | null;
 };
 
 type StoredMonthEndRates = {
+  fetchedIds?: number[];
+  providerDate?: string;
   usdToCrcRateId: number | null;
   usdToCrcRate: number | null;
   crcToUsdRateId: number | null;
@@ -142,6 +146,7 @@ export class ReportService {
     user_id: number;
     report_month: string;
     base_currency?: string;
+    rate_mode?: 'auto' | 'stored' | 'manual';
     exchange_rate_id?: number;
     usd_to_crc_rate?: number;
     ccss_rule_set_id?: number;
@@ -169,13 +174,17 @@ export class ReportService {
       };
     }
 
+    this.repo.assertTraceReady();
     const resolvedRate = await this.resolveSnapshotRates({
       userId: input.user_id,
       reportMonth: input.report_month,
       baseCurrency: baseCurrency as 'CRC' | 'USD',
+      automatic: input.rate_mode === 'auto',
       exchangeRateId: input.exchange_rate_id ?? null,
       usdToCrcRate: input.usd_to_crc_rate ?? null,
     });
+    if (input.rate_mode === 'auto' && resolvedRate.exchangeRateUsed === null)
+      throw { code: 'CONFLICT', message: 'Automatic rate unavailable.' };
     this.validateOptionalPayrollRuleRefs(input.user_id, {
       ccssRuleSetId: input.ccss_rule_set_id,
       incomeTaxRuleSetId: input.income_tax_rule_set_id,
@@ -185,8 +194,7 @@ export class ReportService {
       userId: input.user_id,
       reportMonth: input.report_month,
       baseCurrency: baseCurrency as 'CRC' | 'USD',
-      exchangeRateId: resolvedRate.exchangeRateId,
-      exchangeRateUsed: resolvedRate.exchangeRateUsed,
+      ...resolvedRate,
       ccssRuleSetId: input.ccss_rule_set_id ?? null,
       incomeTaxRuleSetId: input.income_tax_rule_set_id ?? null,
       notes: input.notes?.trim() || null,
@@ -199,6 +207,7 @@ export class ReportService {
     userId: number;
     reportMonth: string;
     baseCurrency: 'CRC' | 'USD';
+    automatic: boolean;
     exchangeRateId: number | null;
     usdToCrcRate: number | null;
   }): Promise<ResolvedSnapshotRates> {
@@ -218,22 +227,19 @@ export class ReportService {
         exchangeRate.effective_date,
       );
 
-      if (fromCurrency === 'USD' && toCurrency === 'CRC') {
-        return {
-          exchangeRateId:
-            params.baseCurrency === 'CRC' ? exchangeRate.id : (pairedRates?.crcToUsdRateId ?? null),
-          exchangeRateUsed:
-            params.baseCurrency === 'CRC' ? exchangeRate.rate : (pairedRates?.crcToUsdRate ?? null),
-        };
-      }
-
-      if (fromCurrency === 'CRC' && toCurrency === 'USD') {
-        return {
-          exchangeRateId:
-            params.baseCurrency === 'USD' ? exchangeRate.id : (pairedRates?.usdToCrcRateId ?? null),
-          exchangeRateUsed:
-            params.baseCurrency === 'USD' ? exchangeRate.rate : (pairedRates?.usdToCrcRate ?? null),
-        };
+      if (
+        (fromCurrency === 'USD' && toCurrency === 'CRC') ||
+        (fromCurrency === 'CRC' && toCurrency === 'USD')
+      ) {
+        if (toCurrency === params.baseCurrency) {
+          return {
+            exchangeRateId: exchangeRate.id,
+            exchangeRateUsed: exchangeRate.rate,
+            rateSource: 'stored',
+            rateEffectiveDate: exchangeRate.effective_date,
+          };
+        }
+        return this.selectRate(pairedRates, params.baseCurrency, exchangeRate.effective_date);
       }
 
       throw {
@@ -253,42 +259,41 @@ export class ReportService {
       return {
         exchangeRateId: null,
         exchangeRateUsed: params.baseCurrency === 'CRC' ? params.usdToCrcRate : null,
+        rateSource: params.baseCurrency === 'CRC' ? 'manual' : 'none',
+        rateEffectiveDate: null,
       };
     }
 
-    const storedOrFetchedRate = await this.findOrCreateStoredUsdToCrcRate(
-      params.userId,
-      params.reportMonth,
-      params.baseCurrency,
+    const monthEnd = this.getMonthEndDate(params.reportMonth);
+    const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Costa_Rica' }).format(
+      new Date(),
     );
-    if (storedOrFetchedRate) {
-      return storedOrFetchedRate;
-    }
-
-    return {
-      exchangeRateId: null,
-      exchangeRateUsed: null,
-    };
+    const effectiveDate = params.automatic && monthEnd > today ? today : monthEnd;
+    const rates = await this.ensureStoredMonthEndRates(params.userId, effectiveDate);
+    return this.selectRate(
+      params.automatic || rates?.usdToCrcRate != null ? rates : null,
+      params.baseCurrency,
+      effectiveDate,
+    );
   }
 
-  private async findOrCreateStoredUsdToCrcRate(
-    userId: number,
-    reportMonth: string,
+  private selectRate(
+    rates: StoredMonthEndRates | null,
     baseCurrency: 'CRC' | 'USD',
-  ): Promise<ResolvedSnapshotRates | null> {
-    const effectiveDate = this.getMonthEndDate(reportMonth);
-    const storedRates = await this.ensureStoredMonthEndRates(userId, effectiveDate);
-
-    if (storedRates && storedRates.usdToCrcRate !== null) {
-      return {
-        exchangeRateId:
-          baseCurrency === 'CRC' ? storedRates.usdToCrcRateId : storedRates.crcToUsdRateId,
-        exchangeRateUsed:
-          baseCurrency === 'CRC' ? storedRates.usdToCrcRate : storedRates.crcToUsdRate,
-      };
-    }
-
-    return null;
+    effectiveDate: string,
+  ): ResolvedSnapshotRates {
+    const exchangeRateId =
+      (baseCurrency === 'CRC' ? rates?.usdToCrcRateId : rates?.crcToUsdRateId) ?? null;
+    const exchangeRateUsed =
+      (baseCurrency === 'CRC' ? rates?.usdToCrcRate : rates?.crcToUsdRate) ?? null;
+    const fetched = exchangeRateId !== null && rates?.fetchedIds?.includes(exchangeRateId);
+    return {
+      exchangeRateId,
+      exchangeRateUsed,
+      rateSource: exchangeRateUsed === null ? 'none' : fetched ? 'api' : 'stored',
+      rateEffectiveDate:
+        exchangeRateUsed === null ? null : fetched ? (rates?.providerDate ?? null) : effectiveDate,
+    };
   }
 
   private async ensureStoredMonthEndRates(
@@ -342,6 +347,11 @@ export class ReportService {
         });
 
       return {
+        fetchedIds: [
+          ...(existingUsdToCrc ? [] : [usdToCrc.id]),
+          ...(existingCrcToUsd ? [] : [crcToUsd.id]),
+        ],
+        providerDate: apiRate.fecha.trim() || undefined,
         usdToCrcRateId: usdToCrc.id,
         usdToCrcRate: usdToCrc.rate,
         crcToUsdRateId: crcToUsd.id,

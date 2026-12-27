@@ -8,6 +8,7 @@ import { InstitutionRepository } from '../repositories/institution.repo';
 import { assertMoney, decimalText } from '../utils/money';
 import { CreateTransferRequest } from '../validators/transfer.validator';
 import { TransactionService } from './transaction.service';
+import { originalTransfer } from './transaction-correction';
 
 export class TransferService {
   create(data: CreateTransferRequest) {
@@ -51,10 +52,12 @@ export class TransferService {
               message: 'This request was already confirmed with different data',
             };
           const repo = new TransactionRepository();
-          return {
-            transaction: repo.findById(previous.transaction_id)!,
-            lines: repo.findLinesByTransactionId(previous.transaction_id),
-          };
+          return (
+            originalTransfer(previous.transaction_id, data.userId) ?? {
+              transaction: repo.findById(previous.transaction_id)!,
+              lines: repo.findLinesByTransactionId(previous.transaction_id),
+            }
+          );
         }
         if (
           data.from.accountId === data.to.accountId &&

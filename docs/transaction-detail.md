@@ -50,7 +50,7 @@ El alcance por `userId` sigue el contrato existente: **un parámetro del cliente
 
 Se utiliza la hidratación monetaria existente. No se escribe DDL ni datos, no se ejecutan migraciones y no cambian las consultas del listado. El coste depende de las líneas del movimiento seleccionado; no se recupera todo el libro ni se precargan las fichas al listar. No se devuelven textos de procedencia monetaria ni campos internos innecesarios.
 
-No se introducen PATCH, PUT o DELETE. `correction` expresa que no existe un contrato auditado de corrección histórica; no es una decisión de autorización por rol.
+La lectura no permite PATCH, PUT o DELETE. Sin configuración se conserva el contrato original. Con [ZA-168](transaction-corrections.md), la ficha del propietario indica disponibilidad y revisión. Los cambios requieren autorización independiente.
 
 ## Verificación y despliegue
 

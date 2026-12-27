@@ -77,6 +77,20 @@ export function buildReportPdfHtml(
   const logoIsSafe =
     logoDataUri !== null &&
     /^data:image\/(?:png|jpeg|svg\+xml|x-icon);base64,[A-Za-z0-9+/=]+$/.test(logoDataUri);
+  const source = snapshot.rate_source
+    ? {
+        stored: 'Registro de Zandaka',
+        api: 'tipodecambio.paginasweb.cr',
+        manual: 'Manual',
+        none: 'Sin cotización',
+      }[snapshot.rate_source]
+    : 'Sin registro';
+  const reference = (id: number | null, revision: string | null) =>
+    id
+      ? '#' + id + (revision ? ' · ' + revision : '')
+      : snapshot.captured_on
+        ? 'No aplica'
+        : 'Sin registro';
   const rateAvailable = snapshot.exchange_rate_used !== null && snapshot.exchange_rate_used > 0;
   const rate = rateAvailable
     ? '1 USD = ' + formatMoney(snapshot.exchange_rate_used, 'CRC')
@@ -213,7 +227,9 @@ export function buildReportPdfHtml(
   ${notes}
   <footer class="trace">
     <p>Versión ${snapshot.version} · Documento #${snapshot.id} · ${escapeHtml(status)} · Moneda de presentación: ${escapeHtml(snapshot.base_currency)}</p>
-    <p>Fecha efectiva de cotización y corte contable: no conservados como campos independientes en esta versión.</p>
+    <p>Corte de saldos (Costa Rica): ${escapeHtml(snapshot.captured_on ?? 'Sin registro')}</p>
+    <p>Origen: ${escapeHtml(source)}${snapshot.exchange_rate_id ? ' #' + snapshot.exchange_rate_id : ''} · Fecha efectiva: ${escapeHtml(snapshot.rate_effective_date ?? (snapshot.rate_source === 'none' ? 'No aplica' : 'Sin registro'))}</p>
+    <p>CCSS: ${escapeHtml(reference(snapshot.ccss_rule_set_id, snapshot.ccss_revision))} · Renta: ${escapeHtml(reference(snapshot.income_tax_rule_set_id, snapshot.income_tax_revision))}</p>
   </footer>
 </main></body>
 </html>`;

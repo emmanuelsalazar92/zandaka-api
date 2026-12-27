@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import puppeteer from 'puppeteer';
 import { escapeHtml } from './html.util';
 
@@ -12,16 +15,22 @@ export class PdfRenderer {
     options?.signal.throwIfAborted();
     if (PdfRenderer.rendering) throw { code: 'PDF_BUSY', message: 'A PDF is already rendering' };
     PdfRenderer.rendering = true;
+    let home: string | undefined;
     try {
-      return await this.render(html, footerLabel, options);
+      home = await mkdtemp(join(tmpdir(), 'zandaka-chrome-'));
+      options?.signal.throwIfAborted();
+      return await this.render(html, footerLabel, home, options);
     } finally {
+      // The browser has closed. A retry can use its own directory during cleanup.
       PdfRenderer.rendering = false;
+      if (home) await rm(home, { recursive: true, force: true, maxRetries: 3 });
     }
   }
 
   private async render(
     html: string,
     footerLabel: string,
+    home: string,
     options?: { signal: AbortSignal; timeoutMs: number },
   ): Promise<Buffer> {
     const executablePath = process.env.PUPPETEER_EXECUTABLE_PATH;
@@ -30,6 +39,13 @@ export class PdfRenderer {
     // is not available by default.
     const browser = await puppeteer.launch({
       headless: true,
+      env: {
+        ...process.env,
+        HOME: home,
+        XDG_CONFIG_HOME: join(home, 'config'),
+        XDG_CACHE_HOME: join(home, 'cache'),
+        XDG_RUNTIME_DIR: home,
+      },
       ...(executablePath ? { executablePath } : {}),
       ...(options && {
         signal: options.signal,

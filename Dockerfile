@@ -13,22 +13,27 @@ COPY . .
 RUN npm run build \
     && node -e "const Database = require('better-sqlite3'); const db = new Database(':memory:'); db.prepare('SELECT 1').get(); db.close()"
 
-FROM node:26.13.1-bookworm-slim
+FROM node:26.13.1-bookworm-slim AS runtime
 
 WORKDIR /app
 
 COPY --from=build /app/package*.json ./
 COPY --from=build /app/node_modules ./node_modules
+
+ENV PUPPETEER_CACHE_DIR=/opt/puppeteer
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-noto-core fonts-dejavu-core unzip util-linux \
+    && npx puppeteer browsers install chrome --install-deps \
+    && chmod -R a+rX,go-w "$PUPPETEER_CACHE_DIR" \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/src/assets ./src/assets
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends fonts-noto-core fonts-dejavu-core unzip \
-    && npx puppeteer browsers install chrome --install-deps \
-    && rm -rf /var/lib/apt/lists/*
-
-# Fail the build if Chromium cannot render through the production PDF path.
-RUN node -e "const { PdfRenderer } = require('./dist/utils/pdf.util'); new PdfRenderer().renderHtmlToPdf('<p>Prueba de informe: &#8353;125</p>', 'Zandaka').then(pdf => { if (pdf.subarray(0, 5).toString() !== '%PDF-') throw new Error('Invalid PDF'); }).catch(error => { console.error(error); process.exitCode = 1; });"
+FROM runtime AS pdf-check
+# Exercise the final filesystem with the private QA identity, independent of the deployment UID.
+RUN --network=none --mount=type=bind,source=tests,target=/app/tests \
+    setpriv --reuid=501 --regid=20 --clear-groups env HOME=/ node tests/image-pdf.mjs
 
 EXPOSE 3000
 

@@ -649,6 +649,7 @@ const options: swaggerJsdoc.Options = {
             user_id: { type: 'integer', example: 1 },
             report_month: { type: 'string', example: '2026-03' },
             base_currency: { type: 'string', enum: ['CRC', 'USD'], nullable: true },
+            rate_mode: { type: 'string', enum: ['auto', 'stored', 'manual'] },
             exchange_rate_id: { type: 'integer', nullable: true, example: 5 },
             usd_to_crc_rate: { type: 'number', nullable: true, example: 512.34 },
             ccss_rule_set_id: {
@@ -682,6 +683,15 @@ const options: swaggerJsdoc.Options = {
             consolidated_amount: { type: 'number', nullable: true, example: 2494986.2 },
             ccss_rule_set_id: { type: 'integer', nullable: true, example: 11 },
             income_tax_rule_set_id: { type: 'integer', nullable: true, example: 12 },
+            captured_on: { type: 'string', format: 'date', nullable: true },
+            rate_source: {
+              type: 'string',
+              enum: ['manual', 'stored', 'api', 'none'],
+              nullable: true,
+            },
+            rate_effective_date: { type: 'string', nullable: true },
+            ccss_revision: { type: 'string', nullable: true },
+            income_tax_revision: { type: 'string', nullable: true },
             generated_at: { type: 'string', format: 'date-time' },
             line_count: { type: 'integer', example: 9 },
           },

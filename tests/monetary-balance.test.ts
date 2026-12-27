@@ -1,3 +1,4 @@
+import { installReportTrace } from '../src/db/report-trace';
 import { after, afterEach, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import Database from 'better-sqlite3';
@@ -14,7 +15,8 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zandaka-balance-'));
 const testDbPath = path.join(directory, 'synthetic.db');
 process.env.DB_PATH = testDbPath;
 createSyntheticDb(testDbPath);
-const inspect = new Database(testDbPath, { readonly: true });
+const inspect = new Database(testDbPath);
+installReportTrace(inspect);
 const schemaSql = 'SELECT name,sql FROM sqlite_master ORDER BY name';
 const schemaBefore = inspect.prepare(schemaSql).all();
 inspect.close();
