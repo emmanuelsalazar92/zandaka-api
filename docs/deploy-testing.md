@@ -1,16 +1,16 @@
 # Desplegar un bloque en testing
 
-## ZA-168 · Correcciones de Movimientos (pendiente de despliegue)
+## ZA-168 · Correcciones directas (pendiente de despliegue)
 
-El bloque requiere Web y API compatibles. No se habilita al iniciar. Antes de activar, confirmar identidad del archivo y montaje, detener escritores, respaldar SQLite de forma consistente, registrar SHA-256 y comprobar integridad, claves foráneas y conteos del libro y de reportes. Ejecutar con la API candidata y la ruta interna verificada:
+Actualizar Web y API juntas. En testing 3101 el esquema fue preparado para alpha.2. Verificar compatibilidad antes del despliegue. Solo si falta el esquema, confirmar identidad del archivo y montaje, detener escritores, respaldar SQLite de forma consistente, registrar SHA-256 y comprobar integridad, claves foráneas y conteos del libro y de reportes. Ejecutar con la API candidata y la ruta interna verificada:
 
 ```sh
 node dist/scripts/enable-transaction-corrections.js --db <ruta-interna-verificada>
 ```
 
-Validar tabla `transaction_correction` (vacía en la primera instalación), índice y dos disparadores, integridad, FK y conservación del historial. No requiere migrar importes. Ver [autorización, alcance y pruebas](transaction-corrections.md). Configurar el propietario solo con la Web compatible. No publicar credenciales en la LAN HTTP. Probar con copia desechable, sin modificar el historial del 3101 ni usar esta función como limpieza de QA.
+Validar tabla `transaction_correction` (vacía en la primera instalación), índice y dos disparadores, integridad, FK y conservación del historial. No requiere migrar importes. Ver [autorización, alcance y pruebas](transaction-corrections.md). En este bloque, el esquema compatible habilita las correcciones del libro 1 sin credenciales en la red local. Todo cliente que alcance la API puede consultar y corregir. No habilitar en redes sin confianza. La configuración anterior de propietario mantiene el acceso bloqueado. Probar con copia desechable, sin modificar el historial del 3101 ni usar esta función como limpieza de QA.
 
-Para desactivar, retirar la configuración de correcciones. Conservar la tabla y recibos. Si ya existen correcciones, mantener una API compatible con la reproducción de las transferencias originales. Una versión anterior leería las líneas vigentes al reintentar una transferencia corregida. Revertir imágenes no revierte los importes y no autoriza restaurar la base.
+Para desactivar, establecer `ZANDAKA_CORRECTIONS_ENABLED=false` y recrear el backend. Conservar la tabla y recibos. Si ya existen correcciones, mantener una API compatible con la reproducción de las transferencias originales. Una versión anterior leería las líneas vigentes al reintentar una transferencia corregida. Revertir imágenes no revierte los importes y no autoriza restaurar la base.
 
 ## ZA-172 · PDF de Reportes y Proyectos (entrega pendiente)
 

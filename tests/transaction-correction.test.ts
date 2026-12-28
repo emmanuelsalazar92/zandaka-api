@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,10 +18,10 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'za168-'));
 process.env.DB_PATH = path.join(directory, 'ledger.db');
 createSyntheticDb(process.env.DB_PATH);
 let db: Database, server: Server, url: string;
-const token = randomBytes(32).toString('base64url');
-process.env.ZANDAKA_CORRECTION_USER_ID = '1';
-process.env.ZANDAKA_CORRECTION_ACTOR = 'QA';
-process.env.ZANDAKA_CORRECTION_TOKEN_SHA256 = createHash('sha256').update(token).digest('hex');
+delete process.env.ZANDAKA_CORRECTION_USER_ID;
+delete process.env.ZANDAKA_CORRECTION_ACTOR;
+delete process.env.ZANDAKA_CORRECTION_TOKEN_SHA256;
+delete process.env.ZANDAKA_CORRECTIONS_ENABLED;
 before(async () => {
   db = (await import('../src/db/db')).db;
   const { createApp } = await import('../src/app');
@@ -58,10 +58,10 @@ const change = () => ({
   requestId: randomUUID(),
   revision: 0,
 });
-async function call(id: number, path = '', body?: unknown, auth = token) {
+async function call(id: number, path = '', body?: unknown, headers: Record<string, string> = {}) {
   const response = await fetch(url + id + '/corrections' + path, {
     method: body ? 'POST' : 'GET',
-    headers: { authorization: 'Bearer ' + auth, 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
   return { status: response.status, data: (await response.json()) as any };
@@ -74,9 +74,28 @@ async function revisionFor(id: number) {
   assert.equal(detail.correction.available, true);
   return detail.correction.revision;
 }
-test('opt-in, owner authentication and strict body', async () => {
+test('direct HTTP access, ledger isolation and strict body', async () => {
   installCorrections(db);
-  assert.equal((await call(1, '', undefined, 'bad')).status, 401);
+  assert.equal((await call(1)).status, 200);
+  assert.equal(
+    (await call(1, '/preview', change(), { 'Sec-Fetch-Site': 'cross-site' })).status,
+    403,
+  );
+  assert.equal(
+    (await call(1, '/preview', change(), { 'Content-Type': 'application/x-www-form-urlencoded' }))
+      .status,
+    415,
+  );
+  assert.equal((await call(1, '/preview', { ...change(), reason: '  ' })).status, 400);
+  assert.equal((await call(1, '/preview', { ...change(), userId: 2 })).status, 400);
+  for (const key of ['ZANDAKA_CORRECTIONS_ENABLED', 'ZANDAKA_CORRECTION_USER_ID']) {
+    process.env[key] = key === 'ZANDAKA_CORRECTIONS_ENABLED' ? 'false' : '2';
+    try {
+      assert.equal((await call(1)).status, 503);
+    } finally {
+      delete process.env[key];
+    }
+  }
   assert.equal((await call(3)).status, 404);
   assert.equal((await call(1, '/preview', { ...change(), actor: 'spoof' })).status, 400);
   assert.equal((await call(1, '/preview', { ...change(), amount: '0.123' })).status, 400);
@@ -97,7 +116,7 @@ test('income and expense: stale review, lost response, audit and frozen snapshot
     assert.equal((await call(id, '/confirm', { ...body, reason: 'other' })).status, 409);
     assert.equal((await call(id, '/preview', change())).data.code, 'STALE');
     assert.equal(saved.data.effects[0].after, id === 1 ? 42.75 : -42.75);
-    assert.equal(saved.data.actor, 'QA');
+    assert.equal(saved.data.actor, 'Acceso local');
     assert.ok(Date.parse(saved.data.appliedAt));
     assert.deepEqual((await call(id)).data, [saved.data]);
   }
