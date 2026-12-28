@@ -4,13 +4,9 @@
 
 Preparación explícita y reversible según [despliegue de testing](deploy-testing.md). El instalador crea una tabla, un índice y dos disparadores contra edición y borrado de recibos. No altera movimientos al instalar. La cuenta del proceso que administra directamente SQLite sigue siendo de confianza.
 
-El despliegue admite un propietario autorizado. Configurar solo en el backend:
+El esquema compatible habilita el acceso directo al libro 1 en la instalación de un solo usuario. Cualquier cliente con alcance a la API puede consultar el historial y corregir movimientos de ese libro. Mantener el servicio dentro de la red de confianza. La etiqueta «Acceso local» identifica la modalidad de acceso. No acredita una identidad personal. Los recibos anteriores conservan su actor.
 
-- `ZANDAKA_CORRECTION_USER_ID` identifica al propietario del libro.
-- `ZANDAKA_CORRECTION_ACTOR` identifica a la persona que custodia la clave. No compartir la clave ni reutilizar una de diagnóstico.
-- `ZANDAKA_CORRECTION_TOKEN_SHA256` contiene los 64 caracteres hexadecimales en minúscula del SHA-256 de la clave textual. Usar 32 bytes aleatorios codificados como base64url sin relleno (43 caracteres). Custodiar la clave fuera del repositorio, URLs, registros y almacenamiento persistente de la Web.
-
-Si falta configuración o esquema compatible, la ficha mantiene el contrato anterior. El GET ordinario solo comunica disponibilidad y la revisión vigente. Las rutas protegidas requieren `Authorization: Bearer <clave>` y responden con `Cache-Control: no-store`. Limitar su acceso a loopback o transporte protegido. La API no exige TLS al recibir una petición del proxy. El proxy debe preservar Authorization y omitirla de sus registros. La Web bloquea la introducción de la clave en HTTP LAN.
+Para deshabilitar la función, usar `ZANDAKA_CORRECTIONS_ENABLED=false`. Si permanece alguna variable anterior con valor (`ZANDAKA_CORRECTION_USER_ID`, `ZANDAKA_CORRECTION_ACTOR` o `ZANDAKA_CORRECTION_TOKEN_SHA256`), se bloquea el acceso para evitar abrir una instalación protegida por accidente. El modo directo funciona sin esas variables y sin credenciales.
 
 ## Decisiones de producto
 
@@ -21,12 +17,12 @@ Si falta configuración o esquema compatible, la ficha mantiene el contrato ante
 
 ## API
 
-Bajo `/api/transactions/:id/corrections`, el actor y el propietario proceden exclusivamente de la configuración. Un movimiento ajeno o inexistente devuelve 404. Los intentos sin clave válida devuelven 401 y una instalación no habilitada devuelve 503.
+En `/api/transactions/:id/corrections` el servidor fija el libro y el actor. Se rechaza un origen diferente declarado por Sec-Fetch-Site (403) y los POST requieren JSON (415). Las respuestas usan `Cache-Control: no-store`. Un movimiento ajeno o inexistente devuelve 404. Si falta el esquema o se desactivó la función se devuelve 503.
 
 1. Leer la revisión de `GET /api/transactions/:id?userId=N`. `GET /api/transactions/:id/corrections` devuelve los recibos más recientes primero.
 2. `POST /preview` recibe `requestId` (UUID v4 nuevo), `revision` (inicial 0), `description`, `amount` (texto positivo sin signo con punto y hasta dos decimales) y `reason`. Devuelve la propuesta sin escribir, incluyendo `effects` por cuenta y sobre, y `confirmation` para vincular la aceptación al impacto mostrado.
 3. Tras aceptación explícita, enviar a `POST /confirm` el mismo cuerpo más `confirmation`. Dentro de una transacción inmediata se comprueban revisión, referencias, capacidad monetaria e impacto. Se guardan evidencia, cabecera y líneas juntas. La revisión siguiente es el ID del último recibo de ese movimiento, no necesariamente la anterior más uno.
-4. Si se pierde la respuesta, repetir exactamente el mismo cuerpo. La misma clave con otra intención devuelve 409. Consultar los recibos tras una recarga. No generar una segunda solicitud para comprobar la anterior.
+4. Si se pierde la respuesta, repetir exactamente el mismo cuerpo. El mismo identificador con otra intención devuelve 409. Consultar los recibos tras una recarga. No generar una segunda solicitud para comprobar la anterior.
 
 ## Prueba aislada
 

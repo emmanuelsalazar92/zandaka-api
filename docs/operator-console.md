@@ -1,6 +1,12 @@
-# ZA-157 · Consola de testing desde Windows
+# ZA-157 · Consola de testing
 
-**Pendiente de activar en el Mac.** El operador abre [la consola](http://127.0.0.1:3157/console) con un túnel SSH autenticado. La Web sigue en 3101 y la API interna conserva el control de acceso. El túnel protege el trayecto Windows–Mac. No hay cambios de DNS, HTTPS general, SQLite, monitor, claves ni permisos del desplegador.
+Abrir [Salud de la aplicación](http://mac-mini-de-emmanuel.local:3101/console) en el navegador. También funciona con la IP vigente del Mac y el mismo puerto. No requiere SSH, HTTPS, token ni configuración adicional.
+
+La Web consulta [el resumen de salud](diagnostic-health.md) al cargar y al actualizar. Todos los clientes que alcancen la API o el proxy pueden leer esos estados. No habilitar permisos de operador para esta pantalla.
+
+## Referencia opcional para diagnóstico técnico
+
+Las instrucciones siguientes solo corresponden al acceso restringido a `/api/diagnostics/health`. La consola ya no administra credenciales.
 
 ## Preparación única por el administrador
 
@@ -29,7 +35,7 @@
 
    Añadir en authorized_keys de esa cuenta la línea pública con el prefijo `restrict,port-forwarding,permitopen="127.0.0.1:3101"`. Validar sintaxis y configuración efectiva de la cuenta y del usuario de despliegue antes de recargar SSH. Probar que el usuario nuevo no abre shell ni otros destinos. El puerto web completo está dentro del alcance del túnel. Mantener intacta la autorización de despliegue.
 
-## Uso habitual
+## Túnel opcional
 
 Desde la raíz de la API en Windows ejecutar con la IPv4 vigente del Mac. `-CheckConfig` solo imprime la configuración efectiva de OpenSSH.
 
@@ -37,14 +43,10 @@ Desde la raíz de la API en Windows ejecutar con la IPv4 vigente del Mac. `-Chec
 .\scripts\operator-console.ps1 -MacIPv4 192.168.31.76
 ```
 
-Conservar la terminal abierta. Ante error de clave, puerto ocupado o fallo del túnel, no introducir credenciales. Verificar el proceso local y la identidad del Mac antes de continuar. Abrir **http://127.0.0.1:3157/console** en el perfil personal. En la primera consulta marcar el guardado en el gestor del navegador y aceptar el aviso. Después usar **Usar acceso guardado**. Se requiere un gestor compatible con PasswordCredential. Evitar sincronizar la credencial en equipos compartidos. Cerrar el acceso en la consola y terminar el túnel con Ctrl+C.
+Terminar el túnel con Ctrl+C al finalizar la consulta técnica.
 
 ## Verificación, revocación y recuperación
 
 - Comprobar la ruta detallada por API interna y proxy con 401 sin credencial o credencial incorrecta, 403 para viewer y 200 con los cuatro controles y fecha para operator. Comprobar 200 anónimo en `/api/health` y la hora en Costa Rica tras volver a abrir la consola. No probar tokens por HTTP en la LAN.
 - Para revocar, retirar el hash y recrear la API. Si era el último operador, desactivar el indicador y retirar la lista. Verificar 401 para la credencial anterior o 404 al desactivar. Retirar también la clave pública correspondiente y terminar sus túneles activos. Eliminar la entrada del gestor. Para recuperar, emitir credenciales nuevas y repetir el alta. Si cambia la clave del servidor, verificar su huella por un canal independiente antes de actualizar la confianza.
 - Para revertir, desactivar el indicador, retirar el JSON y recrear la API antes de volver a imágenes anteriores. Retirar únicamente la configuración SSH dedicada. Confirmar 404 detallado y 200 básico.
-
-## Pruebas locales Windows
-
-Con SQLite temporal, API Express y proxy Next compilado en loopback, ambas rutas dieron 401 sin token y con token inválido, 403 para viewer, 200 para operator con los cuatro controles y 200 anónimo en salud básica. El proveedor de cotización fue simulado. `npm run test:diagnostics` cubre permisos, configuración ambigua y monitor. En Web, Playwright cubre guardado voluntario, reapertura y revocación con gestor simulado. Faltan el alta real, comprobar el túnel y el gestor del navegador del operador en el laboratorio.

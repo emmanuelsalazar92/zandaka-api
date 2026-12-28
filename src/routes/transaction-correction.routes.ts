@@ -1,4 +1,3 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { configuredOwner } from '../middlewares/correction-access';
@@ -20,18 +19,12 @@ for (const operation of ['history', 'preview', 'confirm'] as const) {
   const method = operation === 'history' ? 'get' : 'post';
   route[method]((req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    const config = configuredOwner();
-    if (!config) return res.status(503).json({ code: 'NOT_READY' });
-    const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.get('authorization') ?? '')?.[1];
-    if (
-      !token ||
-      !timingSafeEqual(
-        createHash('sha256').update(token).digest(),
-        Buffer.from(config.tokenSha256, 'hex'),
-      )
-    )
-      return res.status(401).json({ code: 'UNAUTHORIZED' });
-    const owner = { userId: config.userId, actor: config.actor };
+    const site = req.get('Sec-Fetch-Site');
+    if (site && site !== 'same-origin') return res.status(403).json({ code: 'INVALID_ORIGIN' });
+    if (method === 'post' && !req.is('application/json'))
+      return res.status(415).json({ code: 'INVALID_INPUT' });
+    const owner = configuredOwner();
+    if (!owner) return res.status(503).json({ code: 'NOT_READY' });
     try {
       const id = z.coerce.number().int().positive().safe().parse(req.params.id);
       if (operation === 'history') return res.json(correctionHistory(id, owner.userId));

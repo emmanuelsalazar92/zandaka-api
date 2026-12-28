@@ -200,6 +200,30 @@ test('diagnostics are gated, read-only and bounded with independent evidence', a
   assert.equal(first.exchangeRate.state, 'ok');
   assert.equal(first.exchangeRate.dataDate, '2026-11-08');
   assert.deepEqual(first.exchangeRate, second.exchangeRate);
+  for (const host of [publicOrigin, new URL(diagnostics).origin]) {
+    const res = await nativeFetch(host + '/api/health/summary');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    const summary = (await res.json()) as {
+      checkedAt: string;
+      checks: Array<{ id: string; checkedAt: string }>;
+    };
+    assert.deepEqual(Object.keys(summary).sort(), ['checkedAt', 'checks']);
+    assert.ok(Number.isFinite(Date.parse(summary.checkedAt)));
+    assert.deepEqual(
+      summary.checks.map((item: { id: string }) => item.id),
+      Object.keys(first),
+    );
+    for (const item of summary.checks) {
+      assert.ok(Number.isFinite(Date.parse(item.checkedAt)));
+      assert.deepEqual(item, {
+        id: item.id,
+        state: first[item.id].state,
+        checkedAt: item.checkedAt,
+        ...(item.id === 'exchangeRate' ? { dataDate: '2026-11-08' } : {}),
+      });
+    }
+  }
   await read();
   assert.equal(providerCalls, callsBefore + 1);
   for (const [nextMode, state, reason] of [
