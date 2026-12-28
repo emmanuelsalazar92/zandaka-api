@@ -92,6 +92,20 @@ export function createApp(): Express {
   app.get(['/health', '/api/health'], (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
+  app.get('/api/health/summary', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const report = await diagnosticHealth();
+    // Explicit public fields keep diagnostic evidence private as checks evolve.
+    res.json({
+      checkedAt: report.checkedAt,
+      checks: report.checks.map(({ id, state, checkedAt, dataDate }) => ({
+        id,
+        state,
+        checkedAt,
+        ...(id === 'exchangeRate' && dataDate ? { dataDate } : {}),
+      })),
+    });
+  });
   if (process.env.ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED === 'true') {
     app.get(
       '/api/diagnostics/health',

@@ -13,7 +13,9 @@ El informe omite rutas, URLs, excepciones, SQL, credenciales, IDs de registros, 
 
 ## Acceso y despliegue
 
-Para testing 3101 seguir [ZA-157 · Consola desde Windows](operator-console.md). Admite los mismos permisos en `ZANDAKA_DIAGNOSTICS_ACCESS_JSON` como alternativa al archivo. Definir ambas fuentes bloquea el acceso. El despliegue con archivo sigue disponible para otros entornos.
+La [consola de testing](operator-console.md) utiliza `GET /api/health/summary`, disponible sin autenticación incluso con el diagnóstico técnico desactivado. Devuelve HTTP 200 con `Cache-Control: no-store`, `checkedAt` y los cuatro controles con `id`, `state`, `checkedAt` y, solo para la cotización, `dataDate` cuando existe. Comparte las comprobaciones y límites descritos arriba. Los motivos y alcances se reservan para la ruta técnica.
+
+Solo para el diagnóstico técnico, la API admite los mismos permisos en `ZANDAKA_DIAGNOSTICS_ACCESS_JSON` como alternativa al archivo. Definir ambas fuentes bloquea el acceso. El despliegue con archivo sigue disponible para otros entornos.
 
 La ruta detallada arranca desactivada y responde 404. En la modalidad de archivo, montar un archivo de acceso de solo lectura, legible por el usuario efectivo de la API. Configurar `ZANDAKA_DIAGNOSTICS_ACCESS_FILE` con su ruta dentro del contenedor y `ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED=true`. Mantener `ZANDAKA_DIAGNOSTICS_TRUSTED_NETWORK` sin definir para que el diagnóstico de una imagen anterior permanezca apagado si hay una reversión.
 

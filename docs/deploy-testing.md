@@ -173,7 +173,7 @@ Después de promover el par, verificar el GET `/api/budget-plans/:id/income-rese
 
 ## ZA-125 · Diagnóstico operativo
 
-El diagnóstico de solo lectura usa el esquema existente. Para ZA-157 en testing usar [la guía del túnel de operador](operator-console.md) y permisos por hash en `ZANDAKA_DIAGNOSTICS_ACCESS_JSON`, sin añadir montajes. En otros entornos se admite archivo privado y HTTPS. Con imágenes compatibles habilitar `ZANDAKA_OPERATOR_DIAGNOSTICS_ENABLED`, verificar la configuración efectiva tras recrear el contenedor, comprobar permisos por API directa y proxy y confirmar los healthchecks anónimos. Ver [contrato](diagnostic-health.md). ZA-157 pendiente de instalación en el Mac, sin migración de DB.
+ZA-157 · Consola directa (pendiente de despliegue). Actualizar API y Web juntas, sin migraciones ni configuración de operador. Abrir `/console` por HTTP en 3101 y pulsar Actualizar. Verificar `/api/health/summary` con cuatro estados y `/api/health` con HTTP 200 sin credenciales. El [diagnóstico detallado](diagnostic-health.md) sigue restringido y es opcional. Para revertir, recuperar el par anterior.
 
 ## ZA-127 · Monitor independiente
 
